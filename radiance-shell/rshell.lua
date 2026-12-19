@@ -1,32 +1,56 @@
-local VERSION = "1.8.4"
+local VERSION = "1.8.5"
+
+-- files && dirs
 local APP_DIR = "/usr/lib/radiance-shell"
-local CONFIG = APP_DIR .. "/config.cfg"
+local CONFIG_PATH = APP_DIR .. "/config.cfg"
 local HISTORY_DIR = APP_DIR .. "/history"
-local HISTORY = HISTORY_DIR .. "/history"
+local HISTORY_PATH = HISTORY_DIR .. "/history"
 local LUA_HISTORY = HISTORY_DIR .. "/lua_history"
 local CLIPBOARD = HISTORY_DIR .. "/clipboard"
-local clipboard = ""
-local suppressClipboardPersistence = false
-local luaReplActive = false
-local killBuffer = ""
 local DEFAULT_PATH = shell.path()
+
+-- ta archive local vars
+local taB, taC, taS, taCt = string.byte, string.char, string.sub, table.concat
+local taBand, taBor, taLshift, taRshift = bit32.band, bit32.bor, bit32.lshift, bit32.rshift
+local TA_FILE_ARCHIVE_MAGIC = "\0TINYARC\1"
+
+-- other stuff
+local clipboard = ""
+local suppressClipboardSave = false
+local luaReplIsActive = false
+local killBuffer = ""
 local rememberOutput
-local externalDepth = 0
-local externalDisplayCapture = 0
-local runExternalProgram
+local extDepth = 0
+local extDisplayCapture = 0
+local runExtProgram
 local runScriptOrProgram
-local captureExternalOutput
+local captureExtOutput
 local readLineTerminal
 local shellVariables = {}
 local shellFunctions = {}
 local shellArguments = { [0] = "rshell" }
-local commandEnvironment = {}
+local commandEnv = {}
 local lastStatus = 0
 local pendingScript = ""
 local exitRequested = false
 local outputCapture = nil
 local outputCaptureSink = nil
 local outputCaptureSinkError = nil
+local getShellVariable
+local runLine
+local complete
+local subshellDepth = 0
+local scrollback = {}
+
+local defaults = {
+  cmdprompt = "%user@%computer:%dir% ",
+  user = "root",
+  colour = true,
+  showWelcome = true,
+  aliases = { ll = "ls", la = "ls -a", cls = "clear", [".."] = "cd .." },
+  env = { EDITOR = "edit", PAGER = "more" },
+  historyLimit = 100,
+}
 
 local function appendCapturedOutput(value)
   value = tostring(value or "")
@@ -43,15 +67,9 @@ local function appendCapturedOutput(value)
   return false
 end
 
-local getShellVariable
-local runLine
-local complete
-local subshellDepth = 0
-local scrollback = {}
-
-local function ensure(path)
+local function checkIfExist(path)
   if path == "" or path == "/" or fs.exists(path) then return end
-  ensure(fs.getDir(path))
+  checkIfExist(fs.getDir(path))
   fs.makeDir(path)
 end
 
@@ -82,15 +100,13 @@ local function readBinaryFile(path, limit)
   if not ok then return nil, value end
   if not closeOk then return nil, closeError end
   if value == nil then value = "" end
-  if type(value) ~= "string" then return nil, "invalid binary file contents" end
+  if type(value) ~= "string" then return nil, "invalid" end
   return value
 end
 
-clipboard = readFile(CLIPBOARD) or ""
-
 local function setClipboard(value)
   clipboard = tostring(value or "")
-  if not suppressClipboardPersistence then
+  if not suppressClipboardSave then
     return writeFile(CLIPBOARD, clipboard)
   end
   return true
@@ -107,28 +123,20 @@ local function unserialise(value, fallback)
   return fallback
 end
 
-local defaults = {
-  prompt = "%user@%computer:%dir% ",
-  user = "root",
-  colour = true,
-  showWelcome = true,
-  aliases = { ll = "ls", la = "ls -a", cls = "clear", [".."] = "cd .." },
-  env = { EDITOR = "edit", PAGER = "more" },
-  historyLimit = 100,
-}
+clipboard = readFile(CLIPBOARD) or ""
 
-ensure(APP_DIR); ensure(HISTORY_DIR)
+checkIfExist(APP_DIR); checkIfExist(HISTORY_DIR)
 
-local storedConfig = readFile(CONFIG)
+local storedConfig = readFile(CONFIG_PATH)
 local config = unserialise(storedConfig, defaults)
-config.user = "root"
+
 if type(config.env) == "table" and type(config.env.PATH) == "string" then
   shell.setPath(config.env.PATH)
 end
 for k, v in pairs(defaults) do if config[k] == nil then config[k] = v end end
 if type(config.aliases) ~= "table" then config.aliases = defaults.aliases end
 if type(config.env) ~= "table" then config.env = defaults.env end
-if not storedConfig then writeFile(CONFIG, serialise(config)) end
+if not storedConfig then writeFile(CONFIG_PATH, serialise(config)) end
 
 local colours = term.isColor and term.isColor()
 local function paint(c)
@@ -139,33 +147,33 @@ local function out(c, value)
   paint(c); print(value); reset()
 end
 local function split(line)
-  local args, current, quote, escaped = {}, "", nil, false
+  local args, ima, quote, escaped = {}, "", nil, false
   for i = 1, #line do
     local ch = line:sub(i, i)
-    if escaped then current = current .. ch; escaped = false
+    if escaped then ima = ima .. ch; escaped = false
     elseif ch == "\\" and quote ~= "'" then escaped = true
     elseif quote then
-      if ch == quote then quote = nil else current = current .. ch end
+      if ch == quote then quote = nil else ima = ima .. ch end
     elseif ch == "'" or ch == '"' then quote = ch
     elseif ch:match("%s") then
-      if #current > 0 then args[#args + 1] = current; current = "" end
-    else current = current .. ch end
+      if #ima > 0 then args[#args + 1] = ima; ima = "" end
+    else ima = ima .. ch end
   end
-  if escaped then current = current .. "\\" end
-  if quote then return nil, "Unclosed quote" end
-  if #current > 0 then args[#args + 1] = current end
+  if escaped then ima = ima .. "\\" end
+  if quote then return nil, "err" end
+  if #ima > 0 then args[#args + 1] = ima end
   return args
 end
 
 local function saveConfig()
   if subshellDepth > 0 then return true end
-  return writeFile(CONFIG, serialise(config))
+  return writeFile(CONFIG_PATH, serialise(config))
 end
 
-local history = unserialise(readFile(HISTORY), {})
+local history = unserialise(readFile(HISTORY_PATH), {})
 local function saveHistory()
   while #history > (tonumber(config.historyLimit) or 100) do table.remove(history, 1) end
-  writeFile(HISTORY, serialise(history))
+  writeFile(HISTORY_PATH, serialise(history))
 end
 
 local function getComputerName()
@@ -175,7 +183,7 @@ end
 
 local function prompt()
   if pendingScript ~= "" then return "> " end
-  local p = tostring(config.prompt or defaults.prompt)
+  local p = tostring(config.prompt or defaults.cmdprompt)
   p = p:gsub("%%user%%", tostring(getShellVariable("USER")))
   p = p:gsub("%%computer%%", getComputerName())
   p = p:gsub("%%dir%%", function() return shell.dir() end)
@@ -203,21 +211,21 @@ local function command(name, description, fn)
 end
 
 local function usage(text) out(colors and colors.yellow or 1, "Usage: " .. text) end
-local function listPrograms()
-  local found = {}
+local function getPrograms()
+  local programs = {}
   local path = shell.path()
   for dir in path:gmatch("[^:]+") do
     if fs.exists(dir) and fs.isDir(dir) then
       for _, name in ipairs(fs.list(dir)) do
         local full = fs.combine(dir, name)
         if not fs.isDir(full) then
-          local base = name:gsub("%.lua$", "")
-          found[base] = true
+          local item = name:gsub("%.lua$", "")
+          programs[item] = true
         end
       end
     end
   end
-  return found
+  return programs
 end
 
 local function readLines(path)
@@ -252,27 +260,29 @@ end
 
 local function formatBytes(bytes, human)
   if not human then return tostring(bytes) .. " bytes" end
-  local units = { "B", "KiB", "MiB", "GiB" }
+  local memSNames = { "B", "KiB", "MiB", "GiB" } -- no more needed ... right?
   local value, unit = bytes, 1
-  while value >= 1024 and unit < #units do value, unit = value / 1024, unit + 1 end
-  if unit == 1 then return string.format("%d %s", value, units[unit]) end
-  return string.format("%.2f %s", value, units[unit])
+  while value >= 1024 and unit < #memSNames do value, unit = value / 1024, unit + 1 end
+  if unit == 1 then return string.format("%d %s", value, memSNames[unit]) end
+  return string.format("%.2f %s", value, memSNames[unit])
 end
+
+-- help only for Radiance Shell commands
 
 local commandHelp = {
   find = {
     usage = "find [path] [-name|-iname pattern] [-type f|d] [-maxdepth n]",
-    description = "Search recursively. Supports * and ? wildcards. The default path is the current directory.",
+    description = "Search recursively. Supports * and ? wildcards.",
     examples = { "find . -name *.lua", "find /rom -type d", "find . -iname readme* -maxdepth 3" }
   },
   cp = {
     usage = "cp [-r] [-n] [-v] SOURCE... DESTINATION",
-    description = "Copy files and directories. Use -r for recursive directory copies, -n to skip existing files and -v to print copied paths.",
+    description = "Copy files and directories. Use -r for recursive copies, -n to skip existing files and -v to print copied paths.",
     examples = { "cp file.txt backup.txt", "cp -r project backup", "cp -r -n project /disk", "cp -v a.txt b.txt archive/" }
   },
   dk = {
     usage = "dk [list|info|space|test|format|media|eject|label] [path|side] [value]",
-    description = "Manage mounted storage and removable disks. format clears a writable non-system mount after --yes confirmation; it does not recreate a low-level filesystem.",
+    description = "Manage mounted storage and removable disks. Format clears a writable non-system mount after --yes confirmation.",
     examples = { "dk list", "dk info /disk", "dk space /", "dk test /disk 1024", "dk format /disk --yes", "dk media", "dk eject left", "dk label left Backup" }
   },
   ta = {
@@ -282,27 +292,27 @@ local commandHelp = {
   },
   du = {
     usage = "du [-h] [-a] [-s] [path ...]",
-    description = "Calculate file and directory sizes. -h uses readable units, -a includes files, and -s prints only each requested path total. Use dk for storage devices.",
+    description = "Calculate file and directory sizes. -h uses readable units, -a includes files, -s prints only each requested path total.",
     examples = { "du -h .", "du -a -h /rom", "du -s -h /" }
   },
   stat = {
     usage = "stat <path>",
-    description = "Show type, size, read-only state and drive. For directories, recursively count files, directories and total file bytes.",
+    description = "Show type, size, read-only state and drive.",
     examples = { "stat startup.lua", "stat /rom" }
   },
   less = {
     usage = "less [-N] <file>",
-    description = "View a text file page by page. Use arrows, PageUp, PageDown, Home, End or q.",
+    description = "View a text file page by page.",
     examples = { "less startup.lua", "less -N system.log" }
   },
   paste = {
     usage = "paste [-s] [-d delimiter] <file>...",
-    description = "Merge files line by line with tab separators, or serially with -s.",
+    description = "Merge files line by line with tab separators, or with -s.",
     examples = { "paste names.txt scores.txt", "paste -d , a.csv b.csv", "paste -s -d , values.txt" }
   },
   mktemp = {
     usage = "mktemp [-d] [template]",
-    description = "Create a unique temporary file, or a directory with -d. Templates use XXXXXX placeholders.",
+    description = "Create a unique temporary file, or a directory with -d. Templates use XXXXXX format.",
     examples = { "mktemp", "mktemp /tmp/session.XXXXXX", "mktemp -d /tmp/work.XXXXXX" }
   },
   file = {
@@ -312,27 +322,17 @@ local commandHelp = {
   },
   hexdump = {
     usage = "hexdump [-C] [-s offset] [-n length] <file>",
-    description = "Display file bytes as hexadecimal values and printable ASCII.",
+    description = "Display file bytes as hex values and printable ASCII.",
     examples = { "hexdump -C image.dat", "hexdump -s 16 -n 64 data.bin" }
   },
   links = {
     usage = "links [-u] [-n] <file>...",
-    description = "Extract HTTP and HTTPS URLs from text or HTML files. -u removes duplicates and -n shows line numbers.",
+    description = "Extract URLs from text or HTML files. -u removes duplicates and -n shows line numbers.",
     examples = { "links index.html", "links -u -n notes.txt" }
-  },
-  basename = {
-    usage = "basename <path>",
-    description = "Print the last path component. Trailing slashes are ignored, except for the root path.",
-    examples = { "basename /home/user/file.lua", "basename folder/" }
-  },
-  dirname = {
-    usage = "dirname <path>",
-    description = "Print the parent directory. Paths are normalized before processing.",
-    examples = { "dirname /home/user/file.lua", "dirname folder/file.lua", "dirname /" }
   },
   bg = {
     usage = "bg",
-    description = "Launch another Radiance Shell in a background Multishell tab.",
+    description = "Launch another Radiance Shell as multishell window.",
     examples = { "bg" }
   },
   fg = {
@@ -342,7 +342,7 @@ local commandHelp = {
   },
 }
 
-command("help", "Show the command reference", function(args)
+command("help", "Show the command help", function(args)
   local topic = args[2]
   if topic and commands[topic] then
     local info = commandHelp[topic]
@@ -359,11 +359,10 @@ command("help", "Show the command reference", function(args)
   elseif topic then
     local path = shell.resolveProgram(topic)
     if path then
-      print(topic .. " - external CraftOS program")
-      print("Location: " .. path)
+      print(topic .. " - is external CraftOS program")
       print("Arguments and options are documented by that program.")
     else
-      out(colors and colors.red or 1, "No help entry for: " .. topic)
+      out(colors and colors.red or 1, "No help for: " .. topic)
     end
     return
   end
@@ -374,7 +373,7 @@ command("help", "Show the command reference", function(args)
   print("")
 
   local groups = {
-    { "Navigation and files", { "pwd", "cd", "ls", "find", "tree", "basename", "dirname", "stat", "du", "mkdir", "rmdir", "touch", "mktemp", "file", "hexdump", "cp", "mv", "rm" } },
+    { "Navigation and files", { "pwd", "cd", "ls", "find", "tree", "stat", "du", "mkdir", "rmdir", "touch", "mktemp", "file", "hexdump", "cp", "mv", "rm" } },
     { "Text processing", { "cat", "less", "paste", "links", "head", "tail", "grep", "wc", "sort", "uniq", "cut", "diff", "echo", "printf" } },
     { "Shell and configuration", { "help", "man", "history", "alias", "unalias", "export", "unset", "env", "clip", "which", "config", "bg", "fg" } },
     { "System", { "whoami", "version", "sysinfo", "label", "uptime", "date", "sleep", "dk", "ps", "kill", "test", "[", "true", "false", "selftest" } },
@@ -388,22 +387,11 @@ command("help", "Show the command reference", function(args)
     end
     print("")
   end
-
-  print("Shell syntax: ;, &&, ||, >, >>, if/elif/else, for, while and functions.")
-  print("Variables: %NAME%, $NAME, $((expression)) and $(command).")
-  print("Ctrl+V pastes client text; Ctrl+Shift+V pastes the internal clipboard.")
-  print("External programs use the CraftOS shell PATH.")
-  print("Tab accepts suggestions; Left/Right and Ctrl+N cycle candidates.")
-  print("Ctrl+P toggles the suggestions panel on the right.")
-  print("Ctrl+C copies selected input or scrollback text.")
-  print("Press Ctrl+R to open another Radiance Shell session.")
-  print("Scroll up to review this help output.")
 end)
 
 command("version", "Display Radiance Shell and CraftOS versions", function()
   print("Radiance Shell " .. VERSION)
   print("CraftOS " .. tostring(os.version()))
-  print("Computer ID: " .. os.getComputerID())
 end)
 
 local function clearTerminal()
@@ -506,7 +494,6 @@ end)
 command("sysinfo", "Show computer and resource information", function()
   print("Computer: " .. getComputerName() .. " (#" .. os.getComputerID() .. ")")
   print("CraftOS: " .. tostring(os.version()))
-  print("Label: " .. tostring(os.getComputerLabel() or "(not set)"))
   print("Free memory: " .. tostring(math.floor((computer and computer.freeMemory and computer.freeMemory() or 0) / 1024)) .. " KiB")
   if turtle then print("Device: Turtle") elseif pocket then print("Device: Pocket computer") else print("Device: Computer") end
   if disk then
@@ -620,323 +607,180 @@ local function diskValue(method, side)
   return ok and value or nil
 end
 
-
-
-local taByte, taChar, taSub, taConcat = string.byte, string.char, string.sub, table.concat
-local taBand, taBor, taLshift, taRshift = bit32.band, bit32.bor, bit32.lshift, bit32.rshift
-
-local TA_WINDOW_SIZE = 4096
-local TA_MAX_DISTANCE = TA_WINDOW_SIZE - 1
-local TA_MAX_MATCH = 18
-local TA_OUTPUT_BLOCK = 256
-local TA_FILE_ARCHIVE_MAGIC = "\0TINYARC-FILE\1"
-
-local function taYieldIfNeeded(index, interval)
-  if index % interval == 0 and os and type(os.sleep) == "function" then
-    os.sleep(0)
-  end
+local function taYield(i, step)
+  if i % step == 0 and os and os.sleep then os.sleep(0) end
 end
 
 local function taCompress(data)
-  local out, pending, pendingLength = {}, {}, 0
-  local i, n = 1, #data
-
-  local function append(value)
-    pending[#pending + 1] = value
-    pendingLength = pendingLength + #value
-    if pendingLength >= TA_OUTPUT_BLOCK then
-      out[#out + 1] = taConcat(pending)
-      pending, pendingLength = {}, 0
-    end
-  end
-
+  local out, i, n = {}, 1, #data
   while i <= n do
     local bestLen, bestDist = 0, 0
-    local maxDist = math.min(i - 1, TA_MAX_DISTANCE)
-    local maxLen = math.min(n - i + 1, TA_MAX_MATCH)
-
+    local maxDist, maxLen = math.min(i - 1, 4095), math.min(n - i + 1, 18)
     if maxLen >= 3 and maxDist > 0 then
-      local target = taSub(data, i, i + 2)
-      local searchStart = i - maxDist
-      local pos = data:find(target, searchStart, true)
-
+      local target = taS(data, i, i + 2)
+      local pos = data:find(target, i - maxDist, true)
       while pos and pos < i do
         local len = 3
-        while len < maxLen and taByte(data, pos + len) == taByte(data, i + len) do
-          len = len + 1
-        end
-
+        while len < maxLen and taB(data, pos + len) == taB(data, i + len) do len = len + 1 end
         if len > bestLen then
           bestLen, bestDist = len, i - pos
           if bestLen == maxLen then break end
         end
-
         pos = data:find(target, pos + 1, true)
       end
     end
-
     if bestLen >= 3 then
       local code = taBor(taLshift(bestDist, 4), bestLen - 3)
-      append(taChar(0, taBand(taRshift(code, 8), 0xFF), taBand(code, 0xFF)))
+      out[#out + 1] = taC(0, taBand(taRshift(code, 8), 0xFF), taBand(code, 0xFF))
       i = i + bestLen
     else
-      local value = taByte(data, i)
-      if value == 0 then
-        append("\0\0\0")
-      else
-        append(taChar(value))
-      end
+      local v = taB(data, i)
+      out[#out + 1] = v == 0 and "\0\0\0" or taC(v)
       i = i + 1
     end
-
-    taYieldIfNeeded(i, 4096)
+    taYield(i, 4096)
   end
-
-  if pendingLength > 0 then out[#out + 1] = taConcat(pending) end
-  return taConcat(out)
+  return taCt(out)
 end
 
 local function taDecompress(data)
-  local out, window = {}, {}
-  local pending, pendingCount = {}, 0
-  local i, n, outLen = 1, #data, 0
-
-  local function emit(value)
-    outLen = outLen + 1
-    window[((outLen - 1) % TA_WINDOW_SIZE) + 1] = value
-
-    pendingCount = pendingCount + 1
-    pending[pendingCount] = value
-    if pendingCount >= TA_OUTPUT_BLOCK then
-      out[#out + 1] = taConcat(pending)
-      pending, pendingCount = {}, 0
-    end
+  local out, win, i, n, len = {}, {}, 1, #data, 0
+  local function emit(c)
+    len = len + 1
+    win[(len - 1) % 4096 + 1], out[#out + 1] = c, c
   end
-
   while i <= n do
-    local value = taByte(data, i)
-
-    if value == 0 then
-      if i + 2 > n then
-        error("Corrupt archive: truncated match marker.", 0)
-      end
-
-      local high, low = taByte(data, i + 1), taByte(data, i + 2)
-      local code = taBor(taLshift(high, 8), low)
-
+    local v = taB(data, i)
+    if v == 0 then
+      assert(i + 2 <= n, "Corrupt archive: truncated match marker.")
+      local code = taBor(taLshift(taB(data, i + 1), 8), taB(data, i + 2))
       if code == 0 then
         emit("\0")
       else
-        local distance = taRshift(code, 4)
-        local length = taBand(code, 0x0F) + 3
-
-        if distance < 1 or distance > TA_MAX_DISTANCE or distance > outLen then
-          error("Corrupt archive: invalid back-reference.", 0)
-        end
-
-        for _ = 1, length do
-          local sourcePosition = outLen - distance + 1
-          local sourceIndex = ((sourcePosition - 1) % TA_WINDOW_SIZE) + 1
-          local character = window[sourceIndex]
-          if character == nil then
-            error("Corrupt archive: missing back-reference data.", 0)
-          end
-          emit(character)
+        local dist, mLen = taRshift(code, 4), taBand(code, 0x0F) + 3
+        assert(dist >= 1 and dist <= len, "Corrupt archive: invalid back-reference.")
+        for _ = 1, mLen do
+          emit(assert(win[(len - dist) % 4096 + 1], "Corrupt archive: missing data."))
         end
       end
-
       i = i + 3
     else
-      emit(taChar(value))
+      emit(taC(v))
       i = i + 1
     end
-
-    taYieldIfNeeded(i, 8192)
+    taYield(i, 8192)
   end
-
-  if pendingCount > 0 then out[#out + 1] = taConcat(pending) end
-  return taConcat(out)
+  return taCt(out)
 end
 
-local function taResolvePath(path)
-  local resolved
-  if shell and type(shell.resolve) == "function" then
-    resolved = shell.resolve(path)
-  else
-    resolved = fs.combine(shell and shell.dir and shell.dir() or "/", path)
-  end
-  return resolved == "" and "/" or resolved
+local function taRW(path, data)
+  local h, err = fs.open(path, data and "wb" or "rb")
+  if not h then error("Cannot open " .. path .. ": " .. tostring(err), 0) end
+  local ok, res = pcall(data and h.write or h.readAll, data)
+  h.close()
+  if not ok then error("IO error on " .. path .. ": " .. tostring(res), 0) end
+  return res
 end
 
-local function taReadBinary(path)
-  local handle, openError = fs.open(path, "rb")
-  if not handle then error("Cannot open " .. path .. ": " .. tostring(openError), 0) end
-
-  local readOk, value = pcall(handle.readAll)
-  local closeOk, closeError = pcall(handle.close)
-  if not readOk then error("Cannot read " .. path .. ": " .. tostring(value), 0) end
-  if not closeOk then error("Cannot close " .. path .. ": " .. tostring(closeError), 0) end
-  if type(value) ~= "string" then error("Invalid file contents: " .. path, 0) end
-  return value
+local function taResolve(path)
+  local r = (shell and shell.resolve) and shell.resolve(path) or fs.combine(shell and shell.dir and shell.dir() or "/", path)
+  return r == "" and "/" or r
 end
 
-local function taWriteBinary(path, value)
-  local handle, openError = fs.open(path, "wb")
-  if not handle then error("Cannot create " .. path .. ": " .. tostring(openError), 0) end
-
-  local writeOk, writeError = pcall(handle.write, value)
-  local closeOk, closeError = pcall(handle.close)
-  if not writeOk then error("Cannot write " .. path .. ": " .. tostring(writeError), 0) end
-  if not closeOk then error("Cannot close " .. path .. ": " .. tostring(closeError), 0) end
-end
-
-local function taCollect(directory)
-  local result = {}
-  local entries = fs.list(directory)
-  table.sort(entries)
-
-  for _, name in ipairs(entries) do
-    local path = fs.combine(directory, name)
-    if fs.isDir(path) then
-      result[name] = taCollect(path)
-    else
-      result[name] = taReadBinary(path)
-    end
-  end
-
-  return result
-end
-
-local function taValidateName(name)
-  if type(name) ~= "string" or name == "" or name == "." or name == ".."
-    or name:find("/", 1, true) or name:find("\\", 1, true)
-    or name:find(":", 1, true) or name:find("%z") then
+local function taCheckName(name)
+  if type(name) ~= "string" or name == "" or name == "." or name == ".." or name:find("[/\\:%z]") then
     error("Unsafe archive entry name: " .. tostring(name), 0)
   end
 end
 
-local function taValidateTree(tree, depth)
-  if type(tree) ~= "table" then error("Invalid archive: expected a directory tree.", 0) end
-  if depth > 64 then error("Invalid archive: directory nesting is too deep.", 0) end
-
-  for name, value in pairs(tree) do
-    taValidateName(name)
-    if type(value) == "table" then
-      taValidateTree(value, depth + 1)
-    elseif type(value) ~= "string" then
-      error("Invalid archive entry: " .. name, 0)
+local function taTree(path, tree, depth)
+  if tree then
+    assert(type(tree) == "table" and depth <= 64, "Invalid or too deep directory tree.")
+    fs.makeDir(path)
+    for k, v in pairs(tree) do
+      taCheckName(k)
+      local subPath = fs.combine(path, k)
+      if type(v) == "table" then taTree(subPath, v, depth + 1)
+      elseif type(v) == "string" then taRW(subPath, v)
+      else error("Invalid archive entry: " .. k, 0) end
     end
+  else
+    local res, list = {}, fs.list(path)
+    table.sort(list)
+    for _, k in ipairs(list) do
+      local subPath = fs.combine(path, k)
+      res[k] = fs.isDir(subPath) and taTree(subPath) or taRW(subPath)
+    end
+    return res
   end
 end
-
-local function taExtract(tree, directory)
-  fs.makeDir(directory)
-
-  for name, value in pairs(tree) do
-    local path = fs.combine(directory, name)
-    if type(value) == "table" then
-      taExtract(value, path)
-    else
-      taWriteBinary(path, value)
-    end
-  end
-end
-
 
 local function runTinyArc(args)
-  local mode, source, destination = args[2], args[3], args[4]
+  local mode, src, dst = args[2], args[3], args[4]
   local ok, status = pcall(function()
-    if mode == "pack" and source and destination and not args[5] then
-      local inputPath = taResolvePath(source)
-      local outputPath = taResolvePath(destination)
-      if not fs.exists(inputPath) then
-        error("Source not found: " .. tostring(source), 0)
-      end
-      if fs.exists(outputPath) and fs.isDir(outputPath) then
-        error("Archive destination is a directory: " .. tostring(destination), 0)
-      end
-
+    if mode == "pack" and src and not args[5] then
+      local inP = taResolve(src)
+      assert(fs.exists(inP), "Source not found: " .. tostring(src))
+      local outP = dst and taResolve(dst) or inP
+      if not outP:lower():match("%.ta$") then outP = outP .. ".ta" end
+      assert(not (fs.exists(outP) and fs.isDir(outP)), "Archive destination is a directory.")
       local raw
-      if fs.isDir(inputPath) then
-        local prefix = inputPath == "/" and "/" or (inputPath .. "/")
-        if outputPath == inputPath or outputPath:sub(1, #prefix) == prefix then
-          error("Archive output must be outside the source directory.", 0)
-        end
-        raw = textutils.serialize(taCollect(inputPath), { compact = true })
-        if type(raw) ~= "string" then error("Could not serialize directory data.", 0) end
+      if fs.isDir(inP) then
+        local pref = inP == "/" and "/" or (inP .. "/")
+        assert(outP ~= inP and outP:sub(1, #pref) ~= pref, "Archive output must be outside source.")
+        raw = assert(textutils.serialize(taTree(inP), { compact = true }), "Serialization failed.")
       else
-        if inputPath == outputPath then
-          error("Archive output cannot overwrite its source file.", 0)
-        end
-        local name = fs.getName(inputPath)
-        taValidateName(name)
-        local payload = textutils.serialize({
-          name = name,
-          data = taReadBinary(inputPath)
-        }, { compact = true })
-        if type(payload) ~= "string" then error("Could not serialize file data.", 0) end
-        raw = TA_FILE_ARCHIVE_MAGIC .. payload
+        assert(inP ~= outP, "Cannot overwrite source file.")
+        local name = fs.getName(inP)
+        taCheckName(name)
+        raw = TA_FILE_ARCHIVE_MAGIC .. assert(textutils.serialize({ name = name, data = taRW(inP) }, { compact = true }), "Serialization failed.")
       end
-
       local packed = taCompress(raw)
-      ensure(fs.getDir(outputPath))
-      taWriteBinary(outputPath, packed)
-      print(#raw .. " -> " .. #packed .. " B")
+      ensure(fs.getDir(outP))
+      taRW(outP, packed)
+      print(#raw .. " -> " .. #packed .. " B (" .. fs.getName(outP) .. ")")
       return 0
-    elseif mode == "unpack" and source and destination and not args[5] then
-      local inputPath = taResolvePath(source)
-      local outputPath = taResolvePath(destination)
-      if not fs.exists(inputPath) or fs.isDir(inputPath) then
-        error("Archive file not found: " .. tostring(source), 0)
-      end
-      if fs.exists(outputPath) and not fs.isDir(outputPath) then
-        error("Destination exists and is not a directory: " .. tostring(destination), 0)
-      end
-
-      local raw = taDecompress(taReadBinary(inputPath))
+    elseif mode == "unpack" and src and dst and not args[5] then
+      local inP, outP = taResolve(src), taResolve(dst)
+      assert(fs.exists(inP) and not fs.isDir(inP), "Archive not found: " .. tostring(src))
+      assert(not (fs.exists(outP) and not fs.isDir(outP)), "Destination is not a directory.")
+      local raw = taDecompress(taRW(inP))
       if raw:sub(1, #TA_FILE_ARCHIVE_MAGIC) == TA_FILE_ARCHIVE_MAGIC then
-        local decoded, payload = pcall(textutils.unserialize, raw:sub(#TA_FILE_ARCHIVE_MAGIC + 1))
-        if not decoded or type(payload) ~= "table"
-          or type(payload.name) ~= "string" or type(payload.data) ~= "string" then
-          error("Invalid archive: cannot decode file data.", 0)
-        end
-        taValidateName(payload.name)
-        ensure(outputPath)
-        taWriteBinary(fs.combine(outputPath, payload.name), payload.data)
-        print("OK: " .. payload.name)
+        local dec, p = pcall(textutils.unserialize, raw:sub(#TA_FILE_ARCHIVE_MAGIC + 1))
+        assert(dec and type(p) == "table" and type(p.name) == "string" and type(p.data) == "string", "Corrupt file archive.")
+        taCheckName(p.name)
+        ensure(outP)
+        taRW(fs.combine(outP, p.name), p.data)
+        print("Success: " .. p.name)
         return 0
       end
-
-      local decoded, tree = pcall(textutils.unserialize, raw)
-      if not decoded or type(tree) ~= "table" then
-        error("Invalid archive: cannot decode directory data.", 0)
-      end
-      taValidateTree(tree, 0)
-      taExtract(tree, outputPath)
-      print("OK")
+      local dec, tree = pcall(textutils.unserialize, raw)
+      assert(dec and type(tree) == "table", "Corrupt directory archive.")
+      taTree(outP, tree, 0)
+      print("Success")
       return 0
     end
-    usage("ta pack <file|dir> <archive.ta> | ta unpack <archive.ta> <dir>")
+    usage("ta pack <file|dir> [archive[.ta]] | ta unpack <archive.ta> <dir>")
     return 2
   end)
   if not ok then
-    out(colors.red, "ta: " .. tostring(status))
+    out(colors.red, "ta: " .. tostring(status):gsub("^.-:%d+: ", ""))
     return 1
   end
   return tonumber(status) or 0
 end
 
-command("ta", "Pack and extract TinyArc archives", runTinyArc)
+command("ta", "Pack/extract TinyArc archives", runTinyArc)
 
-command("dk", "List and test storage devices", function(args)
+command("dk", "List/test storage devices", function(args)
   local action = args[2] or "list"
   if action == "list" then
     local roots = storageRoots()
-    if #roots == 0 then print("No mounted storage devices found."); return 0 end
+    if #roots == 0 then print("Mounted storage devices not found."); return 0 end
     for _, path in ipairs(roots) do
       local driveOk, drive = pcall(fs.getDrive, path)
       local readOnlyOk, readOnly = pcall(fs.isReadOnly, path)
-      print(path .. " [" .. tostring(driveOk and drive or "unknown") .. "]"
+      print(path .. " [" .. tostring(driveOk and drive or "none") .. "]"
         .. (readOnlyOk and readOnly and " (read-only)" or ""))
       local capacityOk, capacity = pcall(fs.getCapacity, path)
       local freeOk, free = pcall(fs.getFreeSpace, path)
@@ -946,9 +790,9 @@ command("dk", "List and test storage devices", function(args)
           .. formatBytes(capacity, true) .. " total, " .. formatBytes(free, true) .. " free")
       else
         local capacityText = capacityOk and type(capacity) == "number"
-          and formatBytes(capacity, true) or "unavailable"
+          and formatBytes(capacity, true) or "none"
         local freeText = freeOk and (type(free) == "number" and formatBytes(free, true) or tostring(free))
-          or "unavailable"
+          or "none"
         print("  Capacity: " .. capacityText .. ", free: " .. freeText)
       end
     end
@@ -1743,7 +1587,7 @@ command("edit", "Open the CraftOS editor", function(args)
   if not args[2] then usage("edit <file>"); return 2 end
   local editor = shell.resolveProgram("edit")
   if not editor then out(colors.red, "CraftOS editor was not found."); return 127 end
-  return runExternalProgram(editor, { shell.resolve(args[2]) })
+  return runExtProgram(editor, { shell.resolve(args[2]) })
 end)
 local function prettyValue(value, depth, seen)
   local kind = type(value)
@@ -1809,12 +1653,12 @@ command("lua", "Start the Lua REPL", function()
 
   for key, value in pairs(config.env) do env[key] = value end
   for key, value in pairs(shellVariables) do env[key] = value end
-  for key, value in pairs(commandEnvironment) do env[key] = value end
-  env.PATH = commandEnvironment.PATH or shellVariables.PATH or config.env.PATH or shell.path()
-  env.PWD = commandEnvironment.PWD or shellVariables.PWD or config.env.PWD or shell.dir()
-  env.HOME = commandEnvironment.HOME or shellVariables.HOME or config.env.HOME or "/"
-  env.USER = commandEnvironment.USER or shellVariables.USER or config.env.USER or config.user
-  env.HOSTNAME = commandEnvironment.HOSTNAME or shellVariables.HOSTNAME or config.env.HOSTNAME or getComputerName()
+  for key, value in pairs(commandEnv) do env[key] = value end
+  env.PATH = commandEnv.PATH or shellVariables.PATH or config.env.PATH or shell.path()
+  env.PWD = commandEnv.PWD or shellVariables.PWD or config.env.PWD or shell.dir()
+  env.HOME = commandEnv.HOME or shellVariables.HOME or config.env.HOME or "/"
+  env.USER = commandEnv.USER or shellVariables.USER or config.env.USER or config.user
+  env.HOSTNAME = commandEnv.HOSTNAME or shellVariables.HOSTNAME or config.env.HOSTNAME or getComputerName()
   env._G = env
 
   local nativeRequire = require
@@ -1906,12 +1750,12 @@ command("lua", "Start the Lua REPL", function()
       end
     end
   end
-  local previousReplState = luaReplActive
-  luaReplActive = true
+  local previousReplState = luaReplIsActive
+  luaReplIsActive = true
   local ok, err = xpcall(runRepl, function(message)
     return debug and debug.traceback and debug.traceback(tostring(message), 2) or tostring(message)
   end)
-  luaReplActive = previousReplState
+  luaReplIsActive = previousReplState
   if not ok then out(colors.red, tostring(err)); return 1 end
   return 0
 end)
@@ -1974,7 +1818,7 @@ command("nano", "Open the terminal text editor", function(args)
   if not args[2] then usage("nano <file>"); return 2 end
   local editor = shell.resolveProgram("edit")
   if not editor then out(colors.red, "CraftOS editor was not found."); return 127 end
-  return runExternalProgram(editor, { shell.resolve(args[2]) })
+  return runExtProgram(editor, { shell.resolve(args[2]) })
 end)
 
 command("mktemp", "Create a unique temporary file or directory", function(args)
@@ -2343,25 +2187,6 @@ command("rmdir", "Remove an empty directory", function(args)
   fs.delete(path)
 end)
 
-command("basename", "Print the final component of a path", function(args)
-  if not args[2] then usage("basename <path>"); return 2 end
-  local path = fs.combine("/", args[2])
-  while #path > 1 and path:sub(-1) == "/" do path = path:sub(1, -2) end
-  if path == "" or path == "/" then print("/")
-  else print(fs.getName(path)) end
-end)
-
-command("dirname", "Print the parent directory of a path", function(args)
-  if not args[2] then usage("dirname <path>"); return 2 end
-  local absolute = args[2]:sub(1, 1) == "/"
-  local path = absolute and fs.combine("/", args[2]) or fs.combine(args[2])
-  while #path > 1 and path:sub(-1) == "/" do path = path:sub(1, -2) end
-  if path == "" or path == "/" then print("/"); return 0 end
-  local parent = fs.getDir(path)
-  if absolute then print(parent == "" and "/" or ("/" .. parent))
-  else print(parent == "" and "." or parent) end
-end)
-
 command("which", "Locate a command in the CraftOS path", function(args)
   if not args[2] then usage("which <command>"); return end
   if commands[args[2]] then print("Radiance builtin: " .. args[2]); return end
@@ -2540,12 +2365,12 @@ complete = function(text)
     end
     for name in pairs(config.env) do addVariable(name) end
     for name in pairs(shellVariables) do addVariable(name) end
-    for name in pairs(commandEnvironment) do addVariable(name) end
+    for name in pairs(commandEnv) do addVariable(name) end
     for _, name in ipairs({ "PATH", "PWD", "HOME", "USER", "HOSTNAME" }) do addVariable(name) end
   elseif argIndex <= 1 then
     addKeys(commands)
     addKeys(config.aliases)
-    local ok, programs = pcall(listPrograms)
+    local ok, programs = pcall(getPrograms)
     if ok then addKeys(programs) end
   elseif commandName == "help" and argIndex == 2 then
     addKeys(commands)
@@ -2680,9 +2505,9 @@ local nativePullEventRaw = os.pullEventRaw
 local function childEnvironment(display, parent, programPath, programArgs)
   local env = {}
   for key, value in pairs(config.env) do env[key] = value end
-  for key, value in pairs(commandEnvironment) do env[key] = value end
-  env.PATH = commandEnvironment.PATH or shell.path()
-  env.PWD = commandEnvironment.PWD or env.PWD or shell.dir()
+  for key, value in pairs(commandEnv) do env[key] = value end
+  env.PATH = commandEnv.PATH or shell.path()
+  env.PWD = commandEnv.PWD or env.PWD or shell.dir()
   env.HOME = env.HOME or "/"
   env.USER = env.USER or config.user
   env.HOSTNAME = env.HOSTNAME or getComputerName()
@@ -2757,7 +2582,7 @@ local function childEnvironment(display, parent, programPath, programArgs)
   return setmetatable(env, { __index = _G })
 end
 
-runExternalProgram = function(path, args)
+runExtProgram = function(path, args)
   if type(path) ~= "string" or not fs.exists(path) or fs.isDir(path) then
     out(colors.red, "Program not found: " .. tostring(path))
     return 127
@@ -2780,7 +2605,7 @@ runExternalProgram = function(path, args)
       if type(display.getLine) == "function" and type(display.scroll) == "function" then
         local nativeScroll = display.scroll
         display.scroll = function(amount)
-          if amount > 0 then captureExternalOutput(display, math.min(amount, height)) end
+          if amount > 0 then captureExtOutput(display, math.min(amount, height)) end
           return nativeScroll(amount)
         end
       end
@@ -2788,13 +2613,13 @@ runExternalProgram = function(path, args)
       term.redirect(display)
       redirected = true
       if outputCapture then
-        externalDisplayCapture = externalDisplayCapture + 1
+        extDisplayCapture = extDisplayCapture + 1
         captureDisplayActive = true
       end
     end
 
     local env = childEnvironment(display, previous, path, args)
-    externalDepth = externalDepth + 1
+    extDepth = extDepth + 1
     captureStarted = true
 
     local program, loadError = loadfile(path, "t", env)
@@ -2810,9 +2635,9 @@ runExternalProgram = function(path, args)
     return debug and debug.traceback and debug.traceback(tostring(message), 2) or tostring(message)
   end)
 
-  if captureStarted then externalDepth = math.max(0, externalDepth - 1) end
-  if display then pcall(captureExternalOutput, display) end
-  if captureDisplayActive then externalDisplayCapture = math.max(0, externalDisplayCapture - 1) end
+  if captureStarted then extDepth = math.max(0, extDepth - 1) end
+  if display then pcall(captureExtOutput, display) end
+  if captureDisplayActive then extDisplayCapture = math.max(0, extDisplayCapture - 1) end
   if redirected then pcall(term.redirect, previous) end
   if display and display.setVisible then pcall(display.setVisible, false) end
 
@@ -2830,7 +2655,7 @@ getShellVariable = function(name)
   if name == "@" or name == "*" then return table.concat(shellArguments, " ") end
   if name:match("^%d+$") then return tostring(shellArguments[tonumber(name)] or "") end
 
-  local value = commandEnvironment[name]
+  local value = commandEnv[name]
   if value == nil then value = shellVariables[name] end
   if value == nil then value = config.env[name] end
   if value ~= nil then return tostring(value) end
@@ -2863,7 +2688,7 @@ local function evaluateArithmetic(expression)
   for key, value in pairs(shellVariables) do
     if key:match("^[%a_][%w_]*$") and tonumber(value) ~= nil then arithmeticEnv[key] = tonumber(value) end
   end
-  for key, value in pairs(commandEnvironment) do
+  for key, value in pairs(commandEnv) do
     if key:match("^[%a_][%w_]*$") and tonumber(value) ~= nil then arithmeticEnv[key] = tonumber(value) end
   end
   local chunk, err = load("return (" .. expression .. ")", "=arithmetic", "t", arithmeticEnv)
@@ -3350,7 +3175,7 @@ command("env", "Show environment variables", function()
   end
   for key in pairs(config.env) do add(key) end
   for key in pairs(shellVariables) do add(key) end
-  for key in pairs(commandEnvironment) do add(key) end
+  for key in pairs(commandEnv) do add(key) end
   for _, key in ipairs({ "PATH", "PWD", "HOME", "USER", "HOSTNAME" }) do add(key) end
   table.sort(names)
   for _, key in ipairs(names) do print(key .. "=" .. getShellVariable(key)) end
@@ -3396,7 +3221,7 @@ command("selftest", "Run the separate in-game test suite", function(args)
     path = shell.path(),
     config = unserialise(serialise(config), defaults),
     shellVariables = unserialise(serialise(shellVariables), {}),
-    commandEnvironment = unserialise(serialise(commandEnvironment), {}),
+    commandEnvironment = unserialise(serialise(commandEnv), {}),
     shellFunctions = cloneTable(shellFunctions),
     shellArguments = cloneTable(shellArguments),
     lastStatus = lastStatus,
@@ -3405,7 +3230,7 @@ command("selftest", "Run the separate in-game test suite", function(args)
     clipboard = clipboard,
     killBuffer = killBuffer,
     scrollback = unserialise(serialise(scrollback), {}),
-    suppressClipboardPersistence = suppressClipboardPersistence,
+    suppressClipboardPersistence = suppressClipboardSave,
     subshellDepth = subshellDepth,
   }
 
@@ -3414,7 +3239,7 @@ command("selftest", "Run the separate in-game test suite", function(args)
     shell.setPath(state.path)
     config = state.config
     shellVariables = state.shellVariables
-    commandEnvironment = state.commandEnvironment
+    commandEnv = state.commandEnvironment
     shellFunctions = state.shellFunctions
     shellArguments = state.shellArguments
     lastStatus = state.lastStatus
@@ -3423,7 +3248,7 @@ command("selftest", "Run the separate in-game test suite", function(args)
     clipboard = state.clipboard
     killBuffer = state.killBuffer
     scrollback = state.scrollback
-    suppressClipboardPersistence = state.suppressClipboardPersistence
+    suppressClipboardSave = state.suppressClipboardPersistence
     subshellDepth = state.subshellDepth
   end
 
@@ -3437,7 +3262,7 @@ command("selftest", "Run the separate in-game test suite", function(args)
     commands = commands,
     readFile = readFile,
     writeFile = writeFile,
-    ensure = ensure,
+    ensure = checkIfExist,
     runLine = runLine,
     complete = complete,
     getShellVariable = getShellVariable,
@@ -3445,10 +3270,10 @@ command("selftest", "Run the separate in-game test suite", function(args)
     setClipboard = setClipboard,
     clipboardPath = CLIPBOARD,
     persistClipboard = function(value)
-      local previous = suppressClipboardPersistence
-      suppressClipboardPersistence = false
+      local previous = suppressClipboardSave
+      suppressClipboardSave = false
       local ok, result = pcall(setClipboard, value)
-      suppressClipboardPersistence = previous
+      suppressClipboardSave = previous
       if not ok then error(result, 2) end
       return result
     end,
@@ -3485,7 +3310,7 @@ command("selftest", "Run the separate in-game test suite", function(args)
     saveLog = function(path, value)
       local parent = fs.getDir(path)
       if parent == "" then parent = "/" end
-      ensure(parent)
+      checkIfExist(parent)
       local handle, openError = fs.open(path, "w")
       if not handle then error(openError or "cannot open log file") end
       local writeOk, writeError = pcall(handle.write, value)
@@ -3496,7 +3321,7 @@ command("selftest", "Run the separate in-game test suite", function(args)
   }
 
   subshellDepth = subshellDepth + 1
-  suppressClipboardPersistence = true
+  suppressClipboardSave = true
 
   local testEnvironment = setmetatable({ RADIANCE_SELFTEST_API = api }, { __index = _G })
   local testChunk, loadError = loadfile(testPath, "t", testEnvironment)
@@ -3645,13 +3470,13 @@ local function executeSimpleRaw(node)
         out(colors.red, "Program not found: " .. name)
         status = 127
       else
-        local previousEnvironment = commandEnvironment
+        local previousEnvironment = commandEnv
         local childVariables = {}
         for key, value in pairs(previousEnvironment) do childVariables[key] = value end
         for key, value in pairs(assignments) do childVariables[key] = value end
-        commandEnvironment = childVariables
+        commandEnv = childVariables
         local ok, result = pcall(runScriptOrProgram, resolved, { table.unpack(args, 2) })
-        commandEnvironment = previousEnvironment
+        commandEnv = previousEnvironment
         if not ok then
           out(colors.red, tostring(result))
           status = 1
@@ -3917,18 +3742,18 @@ runScriptOrProgram = function(path, args)
       end
       local parameters = { path }
       for _, value in ipairs(args or {}) do parameters[#parameters + 1] = value end
-      return runExternalProgram(luaProgram, parameters)
+      return runExtProgram(luaProgram, parameters)
     end
 
     local parameters = { path }
     for _, value in ipairs(args or {}) do parameters[#parameters + 1] = value end
-    return runExternalProgram(interpreterPath, parameters)
+    return runExtProgram(interpreterPath, parameters)
   end
 
   if path:lower():match("%.sh$") or path:lower():match("%.shell$") then
     return runShellScript(readFile(path) or "", args, path)
   end
-  return runExternalProgram(path, args)
+  return runExtProgram(path, args)
 end
 runLine = function(line)
   local source = pendingScript == "" and line or (pendingScript .. "\n" .. line)
@@ -3987,7 +3812,7 @@ local function trimScrollback()
   end
 end
 
-captureExternalOutput = function(display, count)
+captureExtOutput = function(display, count)
   if not display or type(display.getLine) ~= "function" then return end
   local _, height = display.getSize()
   local first = 1
@@ -4073,11 +3898,11 @@ end
 
 _G.write = function(value)
   if outputCapture then
-    if externalDisplayCapture > 0 then return nativeWrite(value) end
+    if extDisplayCapture > 0 then return nativeWrite(value) end
     appendCapturedOutput(value)
     return
   end
-  if externalDepth == 0 then
+  if extDepth == 0 then
     local textColour, backColour = currentColours()
     rememberOutput(value, textColour, backColour)
   end
@@ -4086,13 +3911,13 @@ end
 
 _G.print = function(...)
   if outputCapture then
-    if externalDisplayCapture > 0 then return nativePrint(...) end
+    if extDisplayCapture > 0 then return nativePrint(...) end
     local values = {}
     for i = 1, select("#", ...) do values[i] = tostring(select(i, ...)) end
     appendCapturedOutput(table.concat(values, "\t") .. "\n")
     return
   end
-  if luaReplActive then
+  if luaReplIsActive then
     local values = {}
     for i = 1, select("#", ...) do values[#values + 1] = tostring(select(i, ...)) end
     local textColour, backColour = currentColours()
@@ -4142,7 +3967,7 @@ local function shellInputStyles(value)
       or name == "HOME" or name == "HOSTNAME" or name == "?"
       or name == "#" or name == "@" or name == "*"
     local defined = config.env[name] ~= nil or shellVariables[name] ~= nil
-      or commandEnvironment[name] ~= nil or special
+      or commandEnv[name] ~= nil or special
     return defined and colors.cyan or colors.yellow
   end
 
@@ -4992,10 +4817,9 @@ if multishell and multishell.setTitle and multishell.getCurrent then
 end
 
 if config.showWelcome then
-  paint(colors and colors.cyan or 1)
+  paint(colors and colors.yellow or 1)
   print("Radiance Shell " .. VERSION)
   reset()
-  print("Type 'help' to list commands.")
 end
 
 while not exitRequested do
