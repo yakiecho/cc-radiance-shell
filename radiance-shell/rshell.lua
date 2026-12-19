@@ -4032,13 +4032,17 @@ rememberOutput = function(value, textColour, backColour)
   trimScrollback()
 end
 
+local suppressWriteCapture = false
+
 _G.write = function(value)
   if outputCapture then
-    if extDisplayCapture > 0 then return nativeWrite(value) end
+    if extDisplayCapture > 0 then
+      return nativeWrite(value)
+    end
     appendCapturedOutput(value)
     return
   end
-  if extDepth == 0 then
+  if extDepth == 0 and not suppressWriteCapture then
     local textColour, backColour = currentColours()
     rememberOutput(value, textColour, backColour)
   end
@@ -4047,19 +4051,34 @@ end
 
 _G.print = function(...)
   if outputCapture then
-    if extDisplayCapture > 0 then return nativePrint(...) end
+    if extDisplayCapture > 0 then
+      return nativePrint(...)
+    end
     local values = {}
-    for i = 1, select("#", ...) do values[i] = tostring(select(i, ...)) end
+    for i = 1, select("#", ...) do
+      values[i] = tostring(select(i, ...))
+    end
     appendCapturedOutput(table.concat(values, "\t") .. "\n")
     return
   end
-  if luaReplIsActive then
+  if extDepth == 0 then
     local values = {}
-    for i = 1, select("#", ...) do values[#values + 1] = tostring(select(i, ...)) end
+    for i = 1, select("#", ...) do
+      values[i] = tostring(select(i, ...))
+    end
     local textColour, backColour = currentColours()
-    rememberOutput(table.concat(values, "\t") .. "\n", textColour, backColour)
+    rememberOutput(
+      table.concat(values, "\t") .. "\n",
+      textColour,
+      backColour
+    )
   end
-  return nativePrint(...)
+  suppressWriteCapture = true
+  local ok, err = pcall(nativePrint, ...)
+  suppressWriteCapture = false
+  if not ok then
+    error(err, 2)
+  end
 end
 
 local function selectionContains(selection, lineIndex, column)
@@ -4960,11 +4979,8 @@ end
 
 while not exitRequested do
   local promptText = prompt()
-  paint(colors and colors.lime or 1)
-  nativeWrite(promptText)
-  reset()
-
   local line = readCommandLine(promptText, history, complete)
+
   if line == nil then break end
 
   if line ~= "" then
