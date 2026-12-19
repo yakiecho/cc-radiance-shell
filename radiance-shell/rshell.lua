@@ -10,9 +10,13 @@ local CLIPBOARD = HISTORY_DIR .. "/clipboard"
 local DEFAULT_PATH = shell.path()
 
 -- ta archive local vars
-local taB, taC, taS, taCt = string.byte, string.char, string.sub, table.concat
+local taByte, taChar, taSub, taConcat = string.byte, string.char, string.sub, table.concat
 local taBand, taBor, taLshift, taRshift = bit32.band, bit32.bor, bit32.lshift, bit32.rshift
 local TA_FILE_ARCHIVE_MAGIC = "\0TINYARC\1"
+local TA_WINDOW_SIZE = 4096
+local TA_MAX_DISTANCE = 4098
+local TA_MAX_MATCH = 18
+local TA_OUTPUT_BLOCK = 256
 
 -- other stuff
 local clipboard = ""
@@ -67,9 +71,9 @@ local function appendCapturedOutput(value)
   return false
 end
 
-local function checkIfExist(path)
+local function ensure(path)
   if path == "" or path == "/" or fs.exists(path) then return end
-  checkIfExist(fs.getDir(path))
+  ensure(fs.getDir(path))
   fs.makeDir(path)
 end
 
@@ -125,7 +129,7 @@ end
 
 clipboard = readFile(CLIPBOARD) or ""
 
-checkIfExist(APP_DIR); checkIfExist(HISTORY_DIR)
+ensure(APP_DIR); ensure(HISTORY_DIR)
 
 local storedConfig = readFile(CONFIG_PATH)
 local config = unserialise(storedConfig, defaults)
@@ -607,164 +611,296 @@ local function diskValue(method, side)
   return ok and value or nil
 end
 
-local function taYield(i, step)
-  if i % step == 0 and os and os.sleep then os.sleep(0) end
+local function taYieldIfNeeded(index, interval)
+  if index % interval == 0 and os and type(os.sleep) == "function" then
+    os.sleep(0)
+  end
 end
 
 local function taCompress(data)
-  local out, i, n = {}, 1, #data
+  local out, pending, pendingLength = {}, {}, 0
+  local i, n = 1, #data
+
+  local function append(value)
+    pending[#pending + 1] = value
+    pendingLength = pendingLength + #value
+    if pendingLength >= TA_OUTPUT_BLOCK then
+      out[#out + 1] = taConcat(pending)
+      pending, pendingLength = {}, 0
+    end
+  end
+
   while i <= n do
     local bestLen, bestDist = 0, 0
-    local maxDist, maxLen = math.min(i - 1, 4095), math.min(n - i + 1, 18)
+    local maxDist = math.min(i - 1, TA_MAX_DISTANCE)
+    local maxLen = math.min(n - i + 1, TA_MAX_MATCH)
+
     if maxLen >= 3 and maxDist > 0 then
-      local target = taS(data, i, i + 2)
-      local pos = data:find(target, i - maxDist, true)
+      local target = taSub(data, i, i + 2)
+      local searchStart = i - maxDist
+      local pos = data:find(target, searchStart, true)
+
       while pos and pos < i do
         local len = 3
-        while len < maxLen and taB(data, pos + len) == taB(data, i + len) do len = len + 1 end
+        while len < maxLen and taByte(data, pos + len) == taByte(data, i + len) do
+          len = len + 1
+        end
+
         if len > bestLen then
           bestLen, bestDist = len, i - pos
           if bestLen == maxLen then break end
         end
+
         pos = data:find(target, pos + 1, true)
       end
     end
+
     if bestLen >= 3 then
       local code = taBor(taLshift(bestDist, 4), bestLen - 3)
-      out[#out + 1] = taC(0, taBand(taRshift(code, 8), 0xFF), taBand(code, 0xFF))
+      append(taChar(0, taBand(taRshift(code, 8), 0xFF), taBand(code, 0xFF)))
       i = i + bestLen
     else
-      local v = taB(data, i)
-      out[#out + 1] = v == 0 and "\0\0\0" or taC(v)
+      local value = taByte(data, i)
+      if value == 0 then
+        append("\0\0\0")
+      else
+        append(taChar(value))
+      end
       i = i + 1
     end
-    taYield(i, 4096)
+
+    taYieldIfNeeded(i, 4096)
   end
-  return taCt(out)
+
+  if pendingLength > 0 then out[#out + 1] = taConcat(pending) end
+  return taConcat(out)
 end
 
 local function taDecompress(data)
-  local out, win, i, n, len = {}, {}, 1, #data, 0
-  local function emit(c)
-    len = len + 1
-    win[(len - 1) % 4096 + 1], out[#out + 1] = c, c
+  local out, window = {}, {}
+  local pending, pendingCount = {}, 0
+  local i, n, outLen = 1, #data, 0
+
+  local function emit(value)
+    outLen = outLen + 1
+    window[((outLen - 1) % TA_WINDOW_SIZE) + 1] = value
+
+    pendingCount = pendingCount + 1
+    pending[pendingCount] = value
+    if pendingCount >= TA_OUTPUT_BLOCK then
+      out[#out + 1] = taConcat(pending)
+      pending, pendingCount = {}, 0
+    end
   end
+
   while i <= n do
-    local v = taB(data, i)
-    if v == 0 then
-      assert(i + 2 <= n, "Corrupt archive: truncated match marker.")
-      local code = taBor(taLshift(taB(data, i + 1), 8), taB(data, i + 2))
+    local value = taByte(data, i)
+
+    if value == 0 then
+      if i + 2 > n then
+        error("Corrupt archive: truncated match marker.", 0)
+      end
+
+      local high, low = taByte(data, i + 1), taByte(data, i + 2)
+      local code = taBor(taLshift(high, 8), low)
+
       if code == 0 then
         emit("\0")
       else
-        local dist, mLen = taRshift(code, 4), taBand(code, 0x0F) + 3
-        assert(dist >= 1 and dist <= len, "Corrupt archive: invalid back-reference.")
-        for _ = 1, mLen do
-          emit(assert(win[(len - dist) % 4096 + 1], "Corrupt archive: missing data."))
+        local distance = taRshift(code, 4)
+        local length = taBand(code, 0x0F) + 3
+
+        if distance < 1 or distance > TA_MAX_DISTANCE or distance > outLen then
+          error("Corrupt archive: invalid back-reference.", 0)
+        end
+
+        for _ = 1, length do
+          local sourcePosition = outLen - distance + 1
+          local sourceIndex = ((sourcePosition - 1) % TA_WINDOW_SIZE) + 1
+          local character = window[sourceIndex]
+          if character == nil then
+            error("Corrupt archive: missing back-reference data.", 0)
+          end
+          emit(character)
         end
       end
+
       i = i + 3
     else
-      emit(taC(v))
+      emit(taChar(value))
       i = i + 1
     end
-    taYield(i, 8192)
+
+    taYieldIfNeeded(i, 8192)
   end
-  return taCt(out)
+
+  if pendingCount > 0 then out[#out + 1] = taConcat(pending) end
+  return taConcat(out)
 end
 
-local function taRW(path, data)
-  local h, err = fs.open(path, data and "wb" or "rb")
-  if not h then error("Cannot open " .. path .. ": " .. tostring(err), 0) end
-  local ok, res = pcall(data and h.write or h.readAll, data)
-  h.close()
-  if not ok then error("IO error on " .. path .. ": " .. tostring(res), 0) end
-  return res
+local function taResolvePath(path)
+  local resolved
+  if shell and type(shell.resolve) == "function" then
+    resolved = shell.resolve(path)
+  else
+    resolved = fs.combine(shell and shell.dir and shell.dir() or "/", path)
+  end
+  return resolved == "" and "/" or resolved
 end
 
-local function taResolve(path)
-  local r = (shell and shell.resolve) and shell.resolve(path) or fs.combine(shell and shell.dir and shell.dir() or "/", path)
-  return r == "" and "/" or r
+local function taReadBinary(path)
+  local handle, openError = fs.open(path, "rb")
+  if not handle then error("Cannot open " .. path .. ": " .. tostring(openError), 0) end
+
+  local readOk, value = pcall(handle.readAll)
+  local closeOk, closeError = pcall(handle.close)
+  if not readOk then error("Cannot read " .. path .. ": " .. tostring(value), 0) end
+  if not closeOk then error("Cannot close " .. path .. ": " .. tostring(closeError), 0) end
+  if type(value) ~= "string" then error("Invalid file contents: " .. path, 0) end
+  return value
 end
 
-local function taCheckName(name)
-  if type(name) ~= "string" or name == "" or name == "." or name == ".." or name:find("[/\\:%z]") then
+local function taWriteBinary(path, value)
+  local handle, openError = fs.open(path, "wb")
+  if not handle then error("Cannot create " .. path .. ": " .. tostring(openError), 0) end
+
+  local writeOk, writeError = pcall(handle.write, value)
+  local closeOk, closeError = pcall(handle.close)
+  if not writeOk then error("Cannot write " .. path .. ": " .. tostring(writeError), 0) end
+  if not closeOk then error("Cannot close " .. path .. ": " .. tostring(closeError), 0) end
+end
+
+local function taCollect(directory)
+  local result = {}
+  local entries = fs.list(directory)
+  table.sort(entries)
+
+  for _, name in ipairs(entries) do
+    local path = fs.combine(directory, name)
+    if fs.isDir(path) then
+      result[name] = taCollect(path)
+    else
+      result[name] = taReadBinary(path)
+    end
+  end
+
+  return result
+end
+
+local function taValidateName(name)
+  if type(name) ~= "string" or name == "" or name == "." or name == ".."
+    or name:find("/", 1, true) or name:find("\\", 1, true)
+    or name:find(":", 1, true) or name:find("%z") then
     error("Unsafe archive entry name: " .. tostring(name), 0)
   end
 end
 
-local function taTree(path, tree, depth)
-  if tree then
-    assert(type(tree) == "table" and depth <= 64, "Invalid or too deep directory tree.")
-    fs.makeDir(path)
-    for k, v in pairs(tree) do
-      taCheckName(k)
-      local subPath = fs.combine(path, k)
-      if type(v) == "table" then taTree(subPath, v, depth + 1)
-      elseif type(v) == "string" then taRW(subPath, v)
-      else error("Invalid archive entry: " .. k, 0) end
+local function taValidateTree(tree, depth)
+  if type(tree) ~= "table" then error("Invalid archive: expected a directory tree.", 0) end
+  if depth > 64 then error("Invalid archive: directory nesting is too deep.", 0) end
+
+  for name, value in pairs(tree) do
+    taValidateName(name)
+    if type(value) == "table" then
+      taValidateTree(value, depth + 1)
+    elseif type(value) ~= "string" then
+      error("Invalid archive entry: " .. name, 0)
     end
-  else
-    local res, list = {}, fs.list(path)
-    table.sort(list)
-    for _, k in ipairs(list) do
-      local subPath = fs.combine(path, k)
-      res[k] = fs.isDir(subPath) and taTree(subPath) or taRW(subPath)
-    end
-    return res
   end
 end
 
+local function taExtract(tree, directory)
+  fs.makeDir(directory)
+
+  for name, value in pairs(tree) do
+    local path = fs.combine(directory, name)
+    if type(value) == "table" then
+      taExtract(value, path)
+    else
+      taWriteBinary(path, value)
+    end
+  end
+end
+
+
 local function runTinyArc(args)
-  local mode, src, dst = args[2], args[3], args[4]
+  local mode, source, destination = args[2], args[3], args[4]
   local ok, status = pcall(function()
-    if mode == "pack" and src and not args[5] then
-      local inP = taResolve(src)
-      assert(fs.exists(inP), "Source not found: " .. tostring(src))
-      local outP = dst and taResolve(dst) or inP
-      if not outP:lower():match("%.ta$") then outP = outP .. ".ta" end
-      assert(not (fs.exists(outP) and fs.isDir(outP)), "Archive destination is a directory.")
-      local raw
-      if fs.isDir(inP) then
-        local pref = inP == "/" and "/" or (inP .. "/")
-        assert(outP ~= inP and outP:sub(1, #pref) ~= pref, "Archive output must be outside source.")
-        raw = assert(textutils.serialize(taTree(inP), { compact = true }), "Serialization failed.")
-      else
-        assert(inP ~= outP, "Cannot overwrite source file.")
-        local name = fs.getName(inP)
-        taCheckName(name)
-        raw = TA_FILE_ARCHIVE_MAGIC .. assert(textutils.serialize({ name = name, data = taRW(inP) }, { compact = true }), "Serialization failed.")
+    if mode == "pack" and source and destination and not args[5] then
+      local inputPath = taResolvePath(source)
+      local outputPath = taResolvePath(destination)
+      if not fs.exists(inputPath) then
+        error("Source not found: " .. tostring(source), 0)
       end
+      if fs.exists(outputPath) and fs.isDir(outputPath) then
+        error("Archive destination is a directory: " .. tostring(destination), 0)
+      end
+
+      local raw
+      if fs.isDir(inputPath) then
+        local prefix = inputPath == "/" and "/" or (inputPath .. "/")
+        if outputPath == inputPath or outputPath:sub(1, #prefix) == prefix then
+          error("Archive output must be outside the source directory.", 0)
+        end
+        raw = textutils.serialize(taCollect(inputPath), { compact = true })
+        if type(raw) ~= "string" then error("Could not serialize directory data.", 0) end
+      else
+        if inputPath == outputPath then
+          error("Archive output cannot overwrite its source file.", 0)
+        end
+        local name = fs.getName(inputPath)
+        taValidateName(name)
+        local payload = textutils.serialize({
+          name = name,
+          data = taReadBinary(inputPath)
+        }, { compact = true })
+        if type(payload) ~= "string" then error("Could not serialize file data.", 0) end
+        raw = TA_FILE_ARCHIVE_MAGIC .. payload
+      end
+
       local packed = taCompress(raw)
-      ensure(fs.getDir(outP))
-      taRW(outP, packed)
-      print(#raw .. " -> " .. #packed .. " B (" .. fs.getName(outP) .. ")")
+      ensure(fs.getDir(outputPath))
+      taWriteBinary(outputPath, packed)
+      print(#raw .. " -> " .. #packed .. " B")
       return 0
-    elseif mode == "unpack" and src and dst and not args[5] then
-      local inP, outP = taResolve(src), taResolve(dst)
-      assert(fs.exists(inP) and not fs.isDir(inP), "Archive not found: " .. tostring(src))
-      assert(not (fs.exists(outP) and not fs.isDir(outP)), "Destination is not a directory.")
-      local raw = taDecompress(taRW(inP))
+    elseif mode == "unpack" and source and destination and not args[5] then
+      local inputPath = taResolvePath(source)
+      local outputPath = taResolvePath(destination)
+      if not fs.exists(inputPath) or fs.isDir(inputPath) then
+        error("Archive file not found: " .. tostring(source), 0)
+      end
+      if fs.exists(outputPath) and not fs.isDir(outputPath) then
+        error("Destination exists and is not a directory: " .. tostring(destination), 0)
+      end
+
+      local raw = taDecompress(taReadBinary(inputPath))
       if raw:sub(1, #TA_FILE_ARCHIVE_MAGIC) == TA_FILE_ARCHIVE_MAGIC then
-        local dec, p = pcall(textutils.unserialize, raw:sub(#TA_FILE_ARCHIVE_MAGIC + 1))
-        assert(dec and type(p) == "table" and type(p.name) == "string" and type(p.data) == "string", "Corrupt file archive.")
-        taCheckName(p.name)
-        ensure(outP)
-        taRW(fs.combine(outP, p.name), p.data)
-        print("Success: " .. p.name)
+        local decoded, payload = pcall(textutils.unserialize, raw:sub(#TA_FILE_ARCHIVE_MAGIC + 1))
+        if not decoded or type(payload) ~= "table"
+          or type(payload.name) ~= "string" or type(payload.data) ~= "string" then
+          error("Invalid archive: cannot decode file data.", 0)
+        end
+        taValidateName(payload.name)
+        ensure(outputPath)
+        taWriteBinary(fs.combine(outputPath, payload.name), payload.data)
+        print("OK: " .. payload.name)
         return 0
       end
-      local dec, tree = pcall(textutils.unserialize, raw)
-      assert(dec and type(tree) == "table", "Corrupt directory archive.")
-      taTree(outP, tree, 0)
-      print("Success")
+
+      local decoded, tree = pcall(textutils.unserialize, raw)
+      if not decoded or type(tree) ~= "table" then
+        error("Invalid archive: cannot decode directory data.", 0)
+      end
+      taValidateTree(tree, 0)
+      taExtract(tree, outputPath)
+      print("OK")
       return 0
     end
-    usage("ta pack <file|dir> [archive[.ta]] | ta unpack <archive.ta> <dir>")
+    usage("ta pack <file|dir> <archive.ta> | ta unpack <archive.ta> <dir>")
     return 2
   end)
   if not ok then
-    out(colors.red, "ta: " .. tostring(status):gsub("^.-:%d+: ", ""))
+    out(colors.red, "ta: " .. tostring(status))
     return 1
   end
   return tonumber(status) or 0
@@ -3262,7 +3398,7 @@ command("selftest", "Run the separate in-game test suite", function(args)
     commands = commands,
     readFile = readFile,
     writeFile = writeFile,
-    ensure = checkIfExist,
+    ensure = ensure,
     runLine = runLine,
     complete = complete,
     getShellVariable = getShellVariable,
@@ -3310,7 +3446,7 @@ command("selftest", "Run the separate in-game test suite", function(args)
     saveLog = function(path, value)
       local parent = fs.getDir(path)
       if parent == "" then parent = "/" end
-      checkIfExist(parent)
+      ensure(parent)
       local handle, openError = fs.open(path, "w")
       if not handle then error(openError or "cannot open log file") end
       local writeOk, writeError = pcall(handle.write, value)
