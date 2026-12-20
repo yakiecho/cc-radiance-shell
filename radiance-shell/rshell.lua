@@ -34,7 +34,7 @@ local shellVariables = {}
 local shellFunctions = {}
 local shellArguments = { [0] = "rshell" }
 local commandEnv = {}
-local previousDirectory = shell.dir()
+local previousDirectory = fs.combine("/", shell.dir())
 local processStopSignal = {}
 local lastStatus = 0
 local pendingScript = ""
@@ -221,6 +221,24 @@ local function resolveLinkPath(path)
 end
 local function rawShellPath(path)
   return pathKey(nativeShellResolve(path))
+end
+local function resolveLinkTarget(path, newLink)
+  local resolved = pathKey(path)
+  for _ = 1, 16 do
+    if resolved == newLink or resolved:sub(1, #newLink + 1) == newLink .. "/" then
+      return nil
+    end
+    local match, target
+    for name, value in pairs(links) do
+      if (resolved == name or resolved:sub(1, #name + 1) == name .. "/")
+        and (not match or #name > #match) then
+        match, target = name, value
+      end
+    end
+    if not match then return resolved end
+    resolved = pathKey(target .. resolved:sub(#match + 1))
+  end
+  return nil
 end
 shell.resolve = function(path)
   return resolveLinkPath(nativeShellResolve(path))
@@ -589,7 +607,7 @@ command("cd", "Change directory", function(args)
   end
   local resolved = shell.resolve(target)
   if not resolved then out(colors and colors.red or 1, "Directory not found: " .. target); return 1 end
-  local old = shell.dir()
+  local old = fs.combine("/", shell.dir())
   local ok, err = pcall(shell.setDir, resolved)
   if not ok then out(colors and colors.red or 1, err); return 1 end
   previousDirectory = old
@@ -1561,7 +1579,7 @@ command("ln", "Create a shell symbolic link", function(args)
     out(colors.red, "ln: parent directory does not exist")
     return 1
   end
-  local resolvedTarget = resolveLinkPath(target)
+  local resolvedTarget = resolveLinkTarget(target, link)
   if not resolvedTarget then out(colors.red, "ln: link cycle"); return 1 end
   if fs.exists(resolvedTarget) and fs.isDir(resolvedTarget) then
     fs.makeDir(link)
