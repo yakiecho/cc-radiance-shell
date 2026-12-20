@@ -139,68 +139,17 @@ clipboard = readFile(CLIPBOARD) or ""
 ensure(APP_DIR); ensure(HISTORY_DIR)
 
 
-local FILE_TIMES_PATH = APP_DIR .. "/file_times"
 local LINKS_PATH = APP_DIR .. "/links.db"
-local FILE_TIMES_KEY = fs.combine("/", FILE_TIMES_PATH)
-local LINKS_KEY = fs.combine("/", LINKS_PATH)
 local nativeFsOpen = fs.open
 local nativeShellResolve = shell.resolve
-local fileTimes = unserialise(readFile(FILE_TIMES_PATH), {})
 local links = unserialise(readFile(LINKS_PATH), {})
 local function pathKey(path) return fs.combine("/", path) end
-local function nowMilliseconds()
-  return os.epoch and os.epoch("utc") or math.floor(os.clock() * 1000)
-end
-local function saveTable(path, value)
-  local handle = nativeFsOpen(path, "w")
+local function saveLinks()
+  local handle = nativeFsOpen(LINKS_PATH, "w")
   if not handle then return false end
-  handle.write(serialise(value))
+  handle.write(serialise(links))
   handle.close()
   return true
-end
-local function saveFileTimes()
-  return saveTable(FILE_TIMES_PATH, fileTimes)
-end
-local function saveLinks()
-  return saveTable(LINKS_PATH, links)
-end
-local function markFileTime(path, existed)
-  local key = pathKey(path)
-  if key == FILE_TIMES_KEY or key == LINKS_KEY then return end
-  local item = fileTimes[key] or {}
-  local now = nowMilliseconds()
-  if not existed and not item.created then item.created = now end
-  item.modified = now
-  fileTimes[key] = item
-  saveFileTimes()
-end
-local function clearFileTimes(path)
-  local key = pathKey(path)
-  local changed = false
-  for name in pairs(fileTimes) do
-    if name == key or name:sub(1, #key + 1) == key .. "/" then
-      fileTimes[name] = nil
-      changed = true
-    end
-  end
-  if changed then saveFileTimes() end
-end
-local function moveFileTimes(source, destination)
-  source, destination = pathKey(source), pathKey(destination)
-  local moved = {}
-  for name, value in pairs(fileTimes) do
-    if name == source or name:sub(1, #source + 1) == source .. "/" then
-      moved[destination .. name:sub(#source + 1)] = value
-      fileTimes[name] = nil
-    end
-  end
-  for name, value in pairs(moved) do fileTimes[name] = value end
-  if next(moved) then saveFileTimes() end
-end
-local function formatFileTime(value)
-  if type(value) ~= "number" then return "unknown" end
-  local ok, result = pcall(os.date, "%Y-%m-%d %H:%M:%S", math.floor(value / 1000))
-  return ok and result or tostring(value)
 end
 local normalizedLinks = {}
 for name, target in pairs(links) do
@@ -248,26 +197,10 @@ end
 shell.resolve = function(path)
   return resolveLinkPath(nativeShellResolve(path))
 end
-local nativeFsMakeDir, nativeFsDelete = fs.makeDir, fs.delete
-local nativeFsMove, nativeFsCopy = fs.move, fs.copy
-fs.open = function(path, mode)
-  local existed = fs.exists(path)
-  local handle, err = nativeFsOpen(path, mode)
-  if handle and type(mode) == "string" and (mode:find("w", 1, true) or mode:find("a", 1, true)) then
-    markFileTime(path, existed)
-  end
-  return handle, err
-end
-fs.makeDir = function(path)
-  local existed = fs.exists(path)
-  local result = table.pack(nativeFsMakeDir(path))
-  if not existed and fs.exists(path) then markFileTime(path, false) end
-  return table.unpack(result, 1, result.n)
-end
+local nativeFsDelete, nativeFsMove = fs.delete, fs.move
 fs.delete = function(path)
   local key = pathKey(path)
   local result = table.pack(nativeFsDelete(path))
-  clearFileTimes(key)
   local changed = false
   for name in pairs(links) do
     if name == key or name:sub(1, #key + 1) == key .. "/" then
@@ -281,7 +214,6 @@ end
 fs.move = function(source, destination)
   local from, to = pathKey(source), pathKey(destination)
   local result = table.pack(nativeFsMove(source, destination))
-  moveFileTimes(from, to)
   local moved, changed = {}, false
   for name, target in pairs(links) do
     if name == from or name:sub(1, #from + 1) == from .. "/" then
@@ -295,12 +227,6 @@ fs.move = function(source, destination)
   end
   for name, target in pairs(moved) do links[name] = target end
   if changed then saveLinks() end
-  return table.unpack(result, 1, result.n)
-end
-fs.copy = function(source, destination)
-  local existed = fs.exists(destination)
-  local result = table.pack(nativeFsCopy(source, destination))
-  if fs.exists(destination) then markFileTime(destination, existed) end
   return table.unpack(result, 1, result.n)
 end
 local function makeLinkedFS()
@@ -2459,17 +2385,16 @@ command("mktemp", "Create a unique temporary file or directory", function(args)
   return 1
 end)
 
-command("touch", "Create a file or update its timestamp", function(args)
+command("touch", "Create an empty file", function(args)
   local path = requirePath(args, "touch <file>")
   if not path then return end
-  if fs.exists(path) and fs.isDir(path) then out(colors.red, "Is a directory."); return 1 end
-  local existed = fs.exists(path)
-  if not existed then
-    local h, err = fs.open(path, "w")
-    if not h then out(colors.red, err or "Unable to create file."); return 1 end
-    h.close()
+  if fs.exists(path) then
+    if fs.isDir(path) then out(colors.red, "Is a directory."); return 1 end
+    return 0
   end
-  markFileTime(path, existed)
+  local h, err = fs.open(path, "w")
+  if not h then out(colors.red, err or "Unable to create file."); return 1 end
+  h.close()
   return 0
 end)
 
@@ -2749,9 +2674,6 @@ command("stat", "Show detailed file or directory information", function(args)
     print("  Directories: " .. directories)
   end
   local rawPath = rawShellPath(args[2])
-  local timeInfo = links[rawPath] and fileTimes[rawPath] or fileTimes[pathKey(path)]
-  print("  Created: " .. formatFileTime(timeInfo and timeInfo.created))
-  print("  Modified: " .. formatFileTime(timeInfo and timeInfo.modified))
   if links[rawPath] then print("  Link: " .. links[rawPath]) end
   print("  Read-only: " .. tostring(fs.isReadOnly(path)))
   print("  Drive: " .. tostring(fs.getDrive(path)))
