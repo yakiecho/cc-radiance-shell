@@ -2224,6 +2224,7 @@ command("lua", "Start the Lua REPL", function()
   for key, value in pairs(commandEnv) do env[key] = value end
   env.PATH = commandEnv.PATH or shellVariables.PATH or config.env.PATH or shell.path()
   env.PWD = commandEnv.PWD or shellVariables.PWD or config.env.PWD or shell.dir()
+  env.OLDPWD = commandEnv.OLDPWD or shellVariables.OLDPWD or config.env.OLDPWD or previousDirectory
   env.HOME = commandEnv.HOME or shellVariables.HOME or config.env.HOME or "/"
   env.USER = commandEnv.USER or shellVariables.USER or config.env.USER or config.user
   env.HOSTNAME = commandEnv.HOSTNAME or shellVariables.HOSTNAME or config.env.HOSTNAME or getComputerName()
@@ -3141,6 +3142,7 @@ local function childEnvironment(display, parent, programPath, programArgs)
   for key, value in pairs(commandEnv) do env[key] = value end
   env.PATH = commandEnv.PATH or shell.path()
   env.PWD = commandEnv.PWD or env.PWD or shell.dir()
+  env.OLDPWD = commandEnv.OLDPWD or previousDirectory
   env.HOME = env.HOME or "/"
   env.USER = env.USER or config.user
   env.HOSTNAME = env.HOSTNAME or getComputerName()
@@ -3846,7 +3848,7 @@ command("env", "Show environment variables", function()
   for key in pairs(config.env) do add(key) end
   for key in pairs(shellVariables) do add(key) end
   for key in pairs(commandEnv) do add(key) end
-  for _, key in ipairs({ "PATH", "PWD", "HOME", "USER", "HOSTNAME" }) do add(key) end
+  for _, key in ipairs({ "PATH", "PWD", "OLDPWD", "HOME", "USER", "HOSTNAME" }) do add(key) end
   table.sort(names)
   for _, key in ipairs(names) do print(key .. "=" .. getShellVariable(key)) end
 end)
