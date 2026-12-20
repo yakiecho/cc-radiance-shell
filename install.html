@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080d12">
+  <meta name="description" content="Install Radiance Shell on CC:Tweaked.">
+  <title>Install Radiance Shell</title>
+  <link rel="stylesheet" href="./site.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container nav">
+      <a class="brand" href="./" aria-label="Radiance Shell home">
+        <span class="brand-mark">&gt;_</span>
+        <span>RADIANCE<small>SHELL / CC:TWEAKED</small></span>
+      </a>
+      <nav class="nav-links" aria-label="Main navigation">
+        <a href="./#features">Features</a>
+        <a href="./#readme">Documentation</a>
+        <a href="https://github.com/yakiecho/cc-radiance-shell" target="_blank" rel="noreferrer">GitHub ↗</a>
+      </nav>
+      <a class="nav-cta" href="./install.html" download="install.html">Download this page ↓</a>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="install-hero">
+      <a class="back-link" href="./">← Back to Radiance Shell</a>
+      <div class="eyebrow" style="margin-top: 25px;">Installation guide</div>
+      <h1>Get Radiance<br><span style="color: var(--lime);">up and running.</span></h1>
+      <p>Use the installer on a CC:Tweaked computer. It downloads the shell files, sets up the startup entry and adds the shell to the command path.</p>
+    </section>
+
+    <section class="install-layout">
+      <div class="install-main">
+        <div class="step">
+          <div class="step-number">01</div>
+          <div>
+            <h2>Download the installer</h2>
+            <p>Run this command in the CC:Tweaked terminal. It saves the installer as <code>install.lua</code> in the current directory.</p>
+            <div class="command-box">
+              <code id="download-command">wget https://raw.githubusercontent.com/yakiecho/cc-radiance-shell/main/install.lua install.lua</code>
+              <button type="button" data-copy="download-command">COPY</button>
+            </div>
+            <p style="margin-top: 12px;">Or <a class="back-link" href="https://raw.githubusercontent.com/yakiecho/cc-radiance-shell/main/install.lua" target="_blank" rel="noreferrer">open install.lua on GitHub’s raw file host ↗</a>.</p>
+          </div>
+        </div>
+
+        <div class="step">
+          <div class="step-number">02</div>
+          <div>
+            <h2>Run the installer</h2>
+            <p>Start the downloaded Lua file from the shell:</p>
+            <div class="command-box">
+              <code id="run-command">install.lua</code>
+              <button type="button" data-copy="run-command">COPY</button>
+            </div>
+            <p style="margin-top: 12px;">The installer downloads the project files and configures the startup entry. When it finishes, reboot the computer.</p>
+          </div>
+        </div>
+
+        <div class="step">
+          <div class="step-number">03</div>
+          <div>
+            <h2>Start using Radiance Shell</h2>
+            <p>The shell starts automatically after installation. Press <code>Ctrl+R</code> to open another shell, or run:</p>
+            <div class="command-box">
+              <code id="shell-command">rshell</code>
+              <button type="button" data-copy="shell-command">COPY</button>
+            </div>
+            <p style="margin-top: 12px;">Use <code>help</code> to see available commands and <code>help &lt;command&gt;</code> to read about a specific command.</p>
+          </div>
+        </div>
+      </div>
+
+      <aside class="install-aside">
+        <div class="kicker">Before you start</div>
+        <h3>CC:Tweaked requirements</h3>
+        <ul>
+          <li>The HTTP API must be enabled in CC:Tweaked settings.</li>
+          <li>The computer needs access to GitHub to download the project files.</li>
+          <li>Reboot after the installer reports success.</li>
+        </ul>
+        <div class="notice">The installer creates a startup entry. If a startup file already exists, it preserves the previous contents as part of the installation process.</div>
+        <a class="button button-primary" href="https://raw.githubusercontent.com/yakiecho/cc-radiance-shell/main/install.lua" target="_blank" rel="noreferrer">Open install.lua <span class="arrow">↗</span></a>
+        <a class="button button-secondary" href="https://github.com/yakiecho/cc-radiance-shell" target="_blank" rel="noreferrer">View source on GitHub <span class="arrow">↗</span></a>
+      </aside>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <a class="brand" href="./"><span class="brand-mark">&gt;_</span><span>RADIANCE<small>SHELL / CC:TWEAKED</small></span></a>
+      <div class="footer-links"><a href="./#readme">Documentation</a><a href="https://github.com/yakiecho/cc-radiance-shell">GitHub</a></div>
+      <span>Built for ComputerCraft.</span>
+    </div>
+  </footer>
+
+  <script>
+    document.querySelectorAll("[data-copy]").forEach(function (button) {
+      button.addEventListener("click", async function () {
+        var element = document.getElementById(button.getAttribute("data-copy"));
+        var value = element.textContent;
+        try {
+          await navigator.clipboard.writeText(value);
+          button.textContent = "COPIED";
+          setTimeout(function () { button.textContent = "COPY"; }, 1400);
+        } catch (error) {
+          var range = document.createRange();
+          range.selectNodeContents(element);
+          var selection = window.getSelection();
+          selection.removeAllRanges();
+          selection.addRange(range);
+          button.textContent = "SELECTED";
+        }
+      });
+    });
+  </script>
+</body>
+</html>
