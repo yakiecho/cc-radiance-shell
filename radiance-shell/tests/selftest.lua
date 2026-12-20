@@ -1,0 +1,867 @@
+local api = assert(RADIANCE_SELFTEST_API, "Radiance test API is unavailable")
+
+return function(options)
+  options = options or {}
+  local fs = api.fs
+  local shell = api.shell
+  local records, covered, details = {}, {}, {}
+  local passed, failed, skipped = 0, 0, 0
+  local testRoot
+  local sandbox = api.snapshot()
+
+  local function verify(condition, message)
+    if not condition then error(message or "assertion failed", 2) end
+  end
+
+  local function contains(value, needle)
+    return tostring(value):find(needle, 1, true) ~= nil
+  end
+
+  local function invoke(name, ...)
+    local args = { ... }
+    local ok, status, output = api.capture(function()
+      return api.invoke(name, table.unpack(args))
+    end)
+    if not ok then error(tostring(status), 2) end
+    return status, output
+  end
+
+  local function runLine(line)
+    local ok, status, output = api.capture(function()
+      return api.runLine(line)
+    end)
+    if not ok then error(tostring(status), 2) end
+    return status, output
+  end
+
+  local function addTest(name, commandName, fn, logOutput)
+    records[#records + 1] = {
+      name = name,
+      command = commandName,
+      run = fn,
+      logOutput = logOutput ~= false,
+    }
+    if commandName then covered[commandName] = true end
+  end
+
+  local function addSkip(name, commandName, reason)
+    records[#records + 1] = { name = name, command = commandName, skip = reason }
+    if commandName then covered[commandName] = true end
+  end
+
+  local function path(name)
+    return fs.combine(testRoot, name)
+  end
+
+  local function writeFixture(name, value)
+    local full = path(name)
+    local parent = fs.getDir(full)
+    if parent ~= "" and not fs.exists(parent) then fs.makeDir(parent) end
+    verify(api.writeFile(full, value), "could not write fixture: " .. name)
+    return full
+  end
+
+  local function readFixture(name)
+    local value = api.readFile(path(name))
+    verify(value ~= nil, "could not read fixture: " .. name)
+    return value
+  end
+
+  local function prepare()
+    local nonce = tostring(math.floor((api.os.epoch and api.os.epoch("utc") or api.os.clock() * 1000)))
+      .. "-" .. tostring(api.os.getComputerID and api.os.getComputerID() or 0)
+    testRoot = fs.combine(api.APP_DIR, ".selftest-" .. nonce)
+    local suffix = 0
+    while fs.exists(testRoot) do
+      suffix = suffix + 1
+      testRoot = fs.combine(api.APP_DIR, ".selftest-" .. nonce .. "-" .. suffix)
+    end
+
+    fs.makeDir(testRoot)
+    fs.makeDir(path("src/nested"))
+    fs.makeDir(path("src/empty-nested"))
+    fs.makeDir(path("empty"))
+    writeFixture("sample.txt", "alpha\nBeta\nalpha\n")
+    writeFixture(".hidden.txt", "hidden\n")
+    writeFixture("unsorted.txt", "zeta\nalpha\nbeta\n")
+    writeFixture("data.csv", "name,age\nAda,36\nLinus,55\n")
+    writeFixture("same.txt", "alpha\nBeta\nalpha\n")
+    writeFixture("src/root.txt", "root file\n")
+    writeFixture("src/nested/child.txt", "nested file\n")
+    shell.setDir(testRoot)
+  end
+
+  local function filesystemTests()
+    addTest("pwd and cd", "pwd", function()
+      local _, output = invoke("pwd")
+      verify(#output > 0, "pwd printed nothing")
+      invoke("cd", "src")
+      verify(fs.combine("/", shell.dir()) == path("src"), "cd selected the wrong directory")
+      invoke("cd", "/" .. testRoot)
+      verify(fs.combine("/", shell.dir()) == fs.combine("/", testRoot), "cd could not return to test root")
+    end)
+
+    addTest("cd rejects a missing directory", "cd", function()
+      local before = shell.dir()
+      invoke("cd", "missing-directory")
+      verify(shell.dir() == before, "cd changed directory after invalid input")
+    end)
+
+    addTest("ls directory, file and missing path", "ls", function()
+      local _, output = invoke("ls", ".")
+      verify(contains(output, "sample.txt"), "ls omitted a file")
+      local _, fileOutput = invoke("ls", "sample.txt")
+      verify(contains(fileOutput, "sample.txt"), "ls did not show a file")
+      local _, missing = invoke("ls", "missing-entry")
+      verify(contains(missing, "No such path"), "ls did not report a missing path")
+      verify(not contains(output, ".hidden.txt"), "ls displayed a hidden file without -a")
+      local _, allOutput = invoke("ls", "-a")
+      verify(contains(allOutput, ".hidden.txt"), "ls -a omitted a hidden file")
+      local _, aliasOutput = runLine("la")
+      verify(contains(aliasOutput, ".hidden.txt"), "la alias did not enable -a")
+    end)
+
+    addTest("mkdir create, nested path and existing path", "mkdir", function()
+      verify(invoke("mkdir", "made") == 0, "mkdir did not create a directory")
+      verify(fs.isDir(path("made")), "mkdir path is missing")
+      verify(invoke("mkdir", "made/nested/child") == 0, "mkdir did not create parent directories")
+      verify(fs.isDir(path("made/nested/child")), "mkdir nested path is missing")
+      verify(invoke("mkdir", "made") == 1, "mkdir existing path should fail")
+      verify(invoke("mkdir") == 2, "mkdir without a path should return usage status")
+    end)
+
+    addTest("rm file, directory tree, missing and protected paths", "rm", function()
+      writeFixture("remove.txt", "remove me")
+      invoke("rm", "remove.txt")
+      verify(not fs.exists(path("remove.txt")), "rm did not remove the file")
+      fs.makeDir(path("remove-dir/nested"))
+      writeFixture("remove-dir/nested/file.txt", "remove tree")
+      invoke("rm", "remove-dir")
+      verify(not fs.exists(path("remove-dir")), "rm did not remove a directory tree")
+      local _, missing = invoke("rm", "missing-remove-path")
+      verify(contains(missing, "Path not found"), "rm did not report a missing path")
+      local _, output = invoke("rm", "/")
+      verify(fs.exists("/"), "rm damaged the root filesystem")
+      verify(contains(output, "protected"), "rm did not report root protection")
+    end)
+
+    addTest("rmdir empty-only behavior", "rmdir", function()
+      invoke("rmdir", "empty")
+      verify(not fs.exists(path("empty")), "rmdir did not remove an empty directory")
+      invoke("rmdir", "src")
+      verify(fs.exists(path("src")), "rmdir removed a non-empty directory")
+    end)
+
+    addTest("touch creates without truncating", "touch", function()
+      invoke("touch", "touch.txt")
+      verify(fs.exists(path("touch.txt")), "touch did not create a file")
+      writeFixture("touch.txt", "keep this")
+      invoke("touch", "touch.txt")
+      verify(readFixture("touch.txt") == "keep this", "touch truncated an existing file")
+    end)
+
+    addTest("cat reads text", "cat", function()
+      local _, output = invoke("cat", "sample.txt")
+      verify(contains(output, "Beta"), "cat output missing")
+    end)
+
+    addTest("cp copies and overwrites files", "cp", function()
+      verify(invoke("cp", "sample.txt", "sample-copy.txt") == 0, "file copy failed")
+      verify(readFixture("sample-copy.txt") == readFixture("sample.txt"), "copied file contents differ")
+      writeFixture("sample-copy.txt", "old")
+      invoke("cp", "sample.txt", "sample-copy.txt")
+      verify(readFixture("sample-copy.txt") == readFixture("sample.txt"), "cp did not overwrite")
+    end)
+
+    addTest("cp refuses directories without -r", "cp", function()
+      verify(invoke("cp", "src", "src-no-recursive") == 1, "cp copied a directory without -r")
+    end)
+
+    addTest("cp recursive directories including empty folders", "cp", function()
+      verify(invoke("cp", "-R", "src", "src-copy") == 0, "recursive copy with -R failed")
+      verify(invoke("cp", "--recursive", "src", "src-copy-long") == 0,
+        "recursive copy with --recursive failed")
+      verify(readFixture("src-copy-long/nested/child.txt") == "nested file\n",
+        "long recursive option omitted nested content")
+      verify(readFixture("src-copy/root.txt") == "root file\n", "root file was not copied")
+      verify(readFixture("src-copy/nested/child.txt") == "nested file\n", "nested file was not copied")
+      verify(fs.isDir(path("src-copy/empty-nested")), "empty folder was not copied")
+    end)
+
+    addTest("cp no-clobber merges directories", "cp", function()
+      fs.makeDir(path("merge/src/nested"))
+      writeFixture("merge/src/root.txt", "keep existing")
+      verify(invoke("cp", "-r", "-n", "src", "merge") == 0, "cp -r -n merge failed")
+      verify(readFixture("merge/src/root.txt") == "keep existing", "no-clobber overwrote an existing file")
+      verify(readFixture("merge/src/nested/child.txt") == "nested file\n", "no-clobber did not add a missing file")
+      verify(fs.isDir(path("merge/src/empty-nested")), "no-clobber did not add an empty folder")
+    end)
+
+    addTest("cp verbose and long options", "cp", function()
+      fs.makeDir(path("archive"))
+      verify(invoke("cp", "--no-clobber", "sample.txt", "archive") == 0, "long no-clobber option failed")
+      local _, output = invoke("cp", "--verbose", "sample.txt", "archive")
+      verify(readFixture("archive/sample.txt") == readFixture("sample.txt"), "copy into directory failed")
+      verify(contains(output, "->"), "verbose copy did not print a path")
+      local _, shortOutput = invoke("cp", "-v", "data.csv", "archive")
+      verify(contains(shortOutput, "->"), "short verbose option did not print a path")
+    end)
+
+    addTest("cp prevents self-copy and supports multiple sources", "cp", function()
+      local status, output = invoke("cp", "-r", "src", "src/inside")
+      verify(status == 1 and contains(output, "itself"), "cp allowed copying a directory into itself")
+      fs.makeDir(path("multi"))
+      verify(invoke("cp", "--", "sample.txt", "data.csv", "multi") == 0, "multiple-source copy failed")
+      verify(fs.exists(path("multi/sample.txt")) and fs.exists(path("multi/data.csv")),
+        "multiple-source copy omitted a file")
+    end)
+
+    addTest("mv files and directories", "mv", function()
+      writeFixture("move.txt", "move")
+      invoke("mv", "move.txt", "moved.txt")
+      verify(not fs.exists(path("move.txt")) and readFixture("moved.txt") == "move", "mv file failed")
+      invoke("mv", "src-copy", "moved-dir")
+      verify(fs.exists(path("moved-dir/nested/child.txt")), "mv directory failed")
+    end)
+
+    addTest("du size flags", "du", function()
+      local _, output = invoke("du", "-h", ".")
+      verify(contains(output, "sample.txt") or contains(output, " B") or contains(output, "KiB"),
+        "du -h output missing")
+      local _, summary = invoke("du", "-a", "-s", "src")
+      verify(contains(summary, "src"), "du -a/-s output missing")
+      local _, longOutput = invoke("du", "--human-readable", "--all", "--summarize", "src")
+      verify(contains(longOutput, "src"), "du long options failed")
+      verify(invoke("du", "--storage", "/") == 2, "du accepted the removed storage option")
+      verify(invoke("du", "missing-du-path") == 1, "du did not fail for a missing path")
+    end)
+
+    addTest("stat file and directory", "stat", function()
+      local _, fileOutput = invoke("stat", "sample.txt")
+      verify(contains(fileOutput, "sample.txt"), "stat omitted a file")
+      local _, dirOutput = invoke("stat", "src")
+      verify(contains(dirOutput, "src"), "stat omitted a directory")
+    end)
+
+    addTest("tree lists nested entries", "tree", function()
+      local _, output = invoke("tree", ".")
+      verify(contains(output, "nested"), "tree omitted nested directories")
+    end)
+
+    addTest("find name, type, depth and case-insensitive filters", "find", function()
+      local _, output = invoke("find", ".", "-name", "*.txt", "-type", "f", "-maxdepth", "3")
+      verify(contains(output, "sample.txt") and contains(output, "child.txt"), "find -name/-type failed")
+      local _, insensitive = invoke("find", ".", "-iname", "*.TXT", "-type", "f", "-maxdepth", "2")
+      verify(contains(insensitive, "sample.txt"), "find -iname failed")
+      local _, dirs = invoke("find", ".", "-type", "d", "-maxdepth", "1")
+      verify(contains(dirs, "src"), "find directory filter failed")
+      local _, positional = invoke("find", ".", "*.csv")
+      verify(contains(positional, "data.csv"), "find positional name pattern failed")
+    end)
+  end
+
+  local function storageTests()
+    addTest("dk list/info/space", "dk", function()
+      invoke("dk", "list")
+      local _, info = invoke("dk", "info", "/")
+      verify(contains(info, "Path: /"), "dk info output missing")
+      local _, space = invoke("dk", "space", "/")
+      verify(contains(space, "Free:"), "dk space output missing")
+    end)
+
+    addTest("dk write/read/verify/cleanup and invalid sizes", "dk", function()
+      verify(invoke("dk", "test", ".", "96") == 0, "dk test failed")
+      for _, name in ipairs(fs.list(testRoot)) do
+        verify(name:sub(1, #".radiance-dk-test") ~= ".radiance-dk-test",
+          "dk test left a temporary file")
+      end
+      verify(invoke("dk", "test", testRoot, "not-a-number") == 2, "dk accepted a non-numeric size")
+      verify(invoke("dk", "test", testRoot, "0") == 2, "dk accepted zero bytes")
+      verify(invoke("dk", "test", testRoot, "65537") == 2, "dk accepted an oversized test")
+      verify(invoke("dk", "test", "missing-drive-path") == 1, "dk accepted a missing path")
+      verify(invoke("dk", "unknown-action") == 2, "dk accepted an unknown subcommand")
+    end)
+
+    addTest("dk format requires confirmation and protects system mounts", "dk", function()
+      verify(invoke("dk", "format", testRoot) == 2,
+        "dk format did not require --yes")
+      verify(invoke("dk", "format", testRoot, "--yes") == 1,
+        "dk format accepted a normal directory instead of a mount root")
+      verify(invoke("dk", "format", "/", "--yes") == 1,
+        "dk format accepted the system filesystem")
+      verify(fs.exists(path("sample.txt")), "dk format changed test files after rejecting the target")
+    end)
+
+    if fs.exists("/rom") then
+      addTest("dk rejects writes to read-only ROM", "dk", function()
+        verify(invoke("dk", "test", "/rom", "16") == 1, "dk did not reject read-only storage")
+      end)
+    else
+      addSkip("dk read-only test", nil, "ROM mount is unavailable")
+    end
+
+    if api.disk and type(api.disk.isPresent) == "function" then
+      addTest("dk removable media listing", nil, function() invoke("dk", "media") end, false)
+      local labelSide
+      for _, side in ipairs(api.diskSides()) do
+        local ok, present = pcall(api.disk.isPresent, side)
+        if ok and present then labelSide = side; break end
+      end
+      if labelSide and type(api.disk.getLabel) == "function" then
+        addTest("dk removable disk label read and media filter", nil, function()
+          invoke("dk", "media", labelSide)
+          invoke("dk", "label", labelSide)
+        end, false)
+      else
+        addSkip("dk label read", nil, "No local removable disk with label support is attached")
+      end
+    else
+      addSkip("dk removable media listing", nil, "Disk API is unavailable")
+      addSkip("dk label read", nil, "Disk API is unavailable")
+    end
+
+    addSkip("dk eject", nil, "Ejecting physical media is not safe for an automated test")
+    addSkip("dk label write", nil, "Changing a physical disk label is not safe for an automated test")
+  end
+
+  local function utilityTests()
+    addTest("help command reference", "help", function()
+      local _, output = invoke("help", "dk")
+      verify(contains(output, "dk -"), "help did not describe dk")
+    end)
+
+    addTest("version", "version", function()
+      local _, output = invoke("version")
+      verify(contains(output, api.VERSION), "version string missing")
+    end)
+
+    addTest("clear aliases", "clear", function()
+      invoke("clear")
+      invoke("cls")
+      invoke("clr")
+    end)
+    covered.cls, covered.clr = true, true
+
+    addTest("echo", "echo", function()
+      local _, output = invoke("echo", "radiance-test")
+      verify(contains(output, "radiance-test"), "echo output missing")
+    end)
+
+    addTest("whoami uses USER", "whoami", function()
+      local _, output = invoke("whoami")
+      verify(contains(output, api.getShellVariable("USER")), "whoami did not use USER")
+    end)
+
+    addTest("history", "history", function() invoke("history") end, false)
+
+    addTest("alias and unalias", "alias", function()
+      invoke("alias", "selftest_alias", "echo", "ok")
+      local _, output = invoke("alias", "selftest_alias")
+      verify(contains(output, "echo ok"), "alias definition was not returned")
+      invoke("unalias", "selftest_alias")
+      local _, after = invoke("alias", "selftest_alias")
+      verify(not contains(after, "echo ok"), "unalias did not remove alias")
+    end, false)
+    covered.unalias = true
+
+    addTest("export and unset", "export", function()
+      invoke("export", "RADIANCE_SELFTEST=ready")
+      verify(api.getShellVariable("RADIANCE_SELFTEST") == "ready", "export did not publish the value")
+      invoke("unset", "RADIANCE_SELFTEST")
+      verify(api.getShellVariable("RADIANCE_SELFTEST") ~= "ready", "unset did not remove the value")
+    end)
+    covered.unset = true
+
+    addTest("unset usage status", nil, function()
+      verify(invoke("unset") == 2, "unset without an argument did not return usage status")
+    end)
+
+    addTest("sysinfo", "sysinfo", function() invoke("sysinfo") end, false)
+    addTest("label query", "label", function() invoke("label") end, false)
+    addTest("uptime", "uptime", function()
+      local _, output = invoke("uptime")
+      verify(#output > 0, "uptime output missing")
+    end)
+
+    addTest("clip persistence, copy, read, log and clear", "clip", function()
+      invoke("clip", "set", "clipboard-test")
+      verify(api.getClipboard() == "clipboard-test", "clip set failed")
+      local _, output = invoke("clip")
+      verify(contains(output, "clipboard-test"), "clip read failed")
+      invoke("clip", "log")
+      verify(fs.exists(path("clipboard.log")), "clip log did not create a file")
+      verify(contains(api.readFile(path("clipboard.log")), "clipboard-test"), "clip log contents mismatch")
+      invoke("clip", "clear")
+      verify(api.getClipboard() == "", "clip clear failed")
+      verify(invoke("clip", "log") == 1, "clip log accepted an empty clipboard")
+      verify(invoke("clip", "invalid-action") == 2, "clip accepted an unknown action")
+    end)
+
+    addTest("clipboard is written to persistent history", nil, function()
+      local previousValue = api.getClipboard()
+      local previousFile = api.readFile(api.clipboardPath)
+      local ok, err = pcall(function()
+        verify(api.persistClipboard("clipboard-persistence-test"), "clipboard file write failed")
+        verify(api.readFile(api.clipboardPath) == "clipboard-persistence-test",
+          "clipboard was not saved to history")
+      end)
+      local restored = true
+      if previousFile == nil then
+        if fs.exists(api.clipboardPath) then fs.delete(api.clipboardPath) end
+      else
+        restored = api.persistClipboard(previousFile)
+      end
+      api.setClipboard(previousValue)
+      verify(restored, "could not restore the previous clipboard file")
+      if not ok then error(err, 2) end
+    end, false)
+
+    addTest("basename", "basename", function()
+      local _, output = invoke("basename", "/alpha/beta.txt")
+      verify(contains(output, "beta.txt"), "basename failed")
+      local _, trailing = invoke("basename", "folder/")
+      verify(contains(trailing, "folder"), "basename did not ignore a trailing slash")
+      local _, root = invoke("basename", "/")
+      verify(contains(root, "/"), "basename did not preserve root")
+    end)
+
+    addTest("dirname", "dirname", function()
+      local _, output = invoke("dirname", "/alpha/beta.txt")
+      verify(contains(output, "/alpha"), "dirname failed")
+      local _, relative = invoke("dirname", "folder/file.txt")
+      verify(contains(relative, "folder"), "dirname relative path failed")
+      local _, root = invoke("dirname", "/")
+      verify(contains(root, "/"), "dirname did not preserve root")
+    end)
+
+    addTest("which", "which", function()
+      local _, output = invoke("which", "cp")
+      verify(contains(output, "cp"), "which did not locate a builtin")
+    end)
+
+    addTest("date and sleep", "date", function()
+      local _, output = invoke("date")
+      verify(#output > 0, "date output missing")
+      invoke("sleep", "0")
+    end)
+    covered.sleep = true
+
+    addTest("seq count, step and descending", "seq", function()
+      local _, output = invoke("seq", "3")
+      verify(contains(output, "1") and contains(output, "3"), "seq one-argument form failed")
+      local _, step = invoke("seq", "2", "6", "2")
+      verify(contains(step, "2") and contains(step, "6") and not contains(step, "3"), "seq step failed")
+      local _, descending = invoke("seq", "3", "1", "-1")
+      verify(contains(descending, "3") and contains(descending, "1"), "seq descending failed")
+    end)
+
+    addTest("sort", "sort", function()
+      local _, output = invoke("sort", "unsorted.txt")
+      local alpha = output:find("alpha", 1, true)
+      local beta = output:find("beta", 1, true)
+      local zeta = output:find("zeta", 1, true)
+      verify(alpha and beta and zeta and alpha < beta and beta < zeta, "sort order failed")
+    end)
+
+    addTest("uniq adjacent duplicates", "uniq", function()
+      writeFixture("duplicates.txt", "same\nsame\nother\n")
+      local _, output = invoke("uniq", "duplicates.txt")
+      local _, count = output:gsub("same", "")
+      verify(count == 1, "uniq did not remove adjacent duplicates")
+    end)
+
+    addTest("cut delimited fields", "cut", function()
+      local _, output = invoke("cut", "-d", ",", "-f", "2", "data.csv")
+      verify(contains(output, "age") and contains(output, "36"), "cut field extraction failed")
+    end)
+
+    addTest("diff identical and changed files", "diff", function()
+      local _, identical = invoke("diff", "sample.txt", "same.txt")
+      verify(contains(identical, "identical"), "diff identical case failed")
+      writeFixture("different.txt", "changed\n")
+      local _, changed = invoke("diff", "sample.txt", "different.txt")
+      verify(contains(changed, "changed"), "diff did not report changed contents")
+    end)
+
+    addTest("printf", "printf", function()
+      local _, output = invoke("printf", "%s\\n%d", "value", "7")
+      verify(contains(output, "value") and contains(output, "7"), "printf formatting failed")
+    end)
+
+    addTest("man alias", nil, function()
+      local _, output = runLine("man cp")
+      verify(contains(output, "cp") and contains(output, "Copy files"), "man alias did not show help")
+    end)
+
+    addTest("config show", "config", function() invoke("config", "show") end, false)
+    addSkip("config reset", nil, "Would overwrite the user's current settings")
+
+    addTest("test file, string and numeric operators", "test", function()
+      verify(invoke("test", "-f", "sample.txt") == 0, "test -f failed")
+      verify(invoke("test", "-d", "src") == 0, "test -d failed")
+      verify(invoke("test", "-e", "sample.txt") == 0, "test -e failed")
+      verify(invoke("test", "-n", "x") == 0 and invoke("test", "-z", "") == 0, "test string predicates failed")
+      verify(invoke("test", "2", "-eq", "2") == 0, "test -eq failed")
+      verify(invoke("test", "2", "-ne", "3") == 0, "test -ne failed")
+      verify(invoke("test", "2", "-lt", "3") == 0, "test -lt failed")
+      verify(invoke("test", "2", "-le", "2") == 0, "test -le failed")
+      verify(invoke("test", "3", "-gt", "2") == 0, "test -gt failed")
+      verify(invoke("test", "3", "-ge", "3") == 0, "test -ge failed")
+      verify(invoke("test", "a", "!=", "b") == 0, "test != failed")
+      verify(invoke("test", "!", "a", "=", "b") == 0, "test ! failed")
+    end)
+
+    addTest("[ command", "[", function()
+      verify(invoke("[", "-f", "sample.txt", "]") == 0, "[ command failed")
+    end)
+
+    addTest("true", "true", function() verify(invoke("true") == 0, "true returned failure") end)
+    addTest("false", "false", function() verify(invoke("false") == 1, "false returned success") end)
+    addTest("env", "env", function() invoke("env") end, false)
+  end
+
+  local function textTests()
+    addTest("head default and -n", "head", function()
+      local _, output = invoke("head", "sample.txt")
+      verify(contains(output, "alpha"), "head output missing")
+      local _, oneLine = invoke("head", "-n", "1", "sample.txt")
+      verify(contains(oneLine, "alpha") and not contains(oneLine, "Beta"), "head -n failed")
+      local invalidStatus, invalidOutput = invoke("head", "-n", "invalid", "sample.txt")
+      verify(invalidStatus == 2 and contains(invalidOutput, "Usage:"), "head accepted an invalid count")
+    end)
+
+    addTest("tail default and -n", "tail", function()
+      local _, output = invoke("tail", "sample.txt")
+      verify(contains(output, "Beta"), "tail default output missing")
+      local _, oneLine = invoke("tail", "-n", "1", "sample.txt")
+      verify(contains(oneLine, "alpha") and not contains(oneLine, "Beta"), "tail -n failed")
+    end)
+
+    addTest("less plain capture and line numbers", "less", function()
+      local _, output = invoke("less", "-N", "sample.txt")
+      verify(contains(output, "alpha") and contains(output, "Beta"), "less did not render file contents")
+      verify(contains(output, "1  ") and contains(output, "2  "), "less -N omitted line numbers")
+    end)
+
+    addTest("paste line-wise, delimiter and serial modes", "paste", function()
+      writeFixture("paste-left.txt", "one\ntwo\n")
+      writeFixture("paste-right.txt", "red\nblue\n")
+      local _, merged = invoke("paste", "paste-left.txt", "paste-right.txt")
+      verify(contains(merged, "one\tred") and contains(merged, "two\tblue"),
+        "paste did not merge matching lines")
+      local _, comma = invoke("paste", "-d", ",", "paste-left.txt", "paste-right.txt")
+      verify(contains(comma, "one,red"), "paste -d did not use the requested delimiter")
+      local _, serial = invoke("paste", "-s", "-d", ",", "paste-left.txt")
+      verify(contains(serial, "one,two"), "paste -s did not join each file serially")
+    end)
+
+    addTest("mktemp creates unique files and directories", "mktemp", function()
+      local _, firstOutput = invoke("mktemp", "temp.XXXXXX")
+      local first = firstOutput:match("^([^\n]+)")
+      verify(first and fs.exists(first) and not fs.isDir(first), "mktemp did not create its file")
+      local _, secondOutput = invoke("mktemp", "temp.XXXXXX")
+      local second = secondOutput:match("^([^\n]+)")
+      verify(second and second ~= first and fs.exists(second), "mktemp reused an existing path")
+      local _, directoryOutput = invoke("mktemp", "-d", "work.XXXXXX")
+      local directory = directoryOutput:match("^([^\n]+)")
+      verify(directory and fs.isDir(directory), "mktemp -d did not create a directory")
+    end)
+
+    addTest("file identifies text, binary and directories", "file", function()
+      writeFixture("binary.dat", string.char(0, 65, 66, 255))
+      local _, textOutput = invoke("file", "sample.txt")
+      verify(contains(textOutput, "text"), "file did not identify text")
+      local _, binaryOutput = invoke("file", "binary.dat")
+      verify(contains(binaryOutput, "binary data"), "file did not identify binary data")
+      local _, directoryOutput = invoke("file", "src")
+      verify(contains(directoryOutput, "directory"), "file did not identify a directory")
+    end)
+
+    addTest("hexdump displays bytes, offsets and ASCII", "hexdump", function()
+      writeFixture("hex.dat", string.char(0, 65, 66, 255))
+      local _, full = invoke("hexdump", "-C", "hex.dat")
+      verify(contains(full, "00 41 42 ff") and contains(full, ".AB."),
+        "hexdump did not render hex bytes and ASCII")
+      local _, slice = invoke("hexdump", "-s", "1", "-n", "2", "hex.dat")
+      verify(contains(slice, "41 42") and contains(slice, "AB"),
+        "hexdump offset or length options failed")
+    end)
+
+    addTest("links extracts URLs and removes duplicates", "links", function()
+      writeFixture("web.html",
+        '<a href="https://example.com/a">first</a>\nhttps://example.net/page.\nhttps://example.com/a\n')
+      local _, output = invoke("links", "-u", "-n", "web.html")
+      verify(contains(output, "1:https://example.com/a"), "links missed the HTML href")
+      verify(contains(output, "2:https://example.net/page"), "links missed or failed to trim a URL")
+      local _, count = output:gsub("https://example.com/a", "")
+      verify(count == 1, "links -u did not remove duplicates")
+    end)
+
+    addTest("wc counts one and multiple files", "wc", function()
+      local _, output = invoke("wc", "sample.txt")
+      verify(contains(output, "sample.txt"), "wc output missing")
+      local _, multiple = invoke("wc", "sample.txt", "data.csv")
+      verify(contains(multiple, "sample.txt") and contains(multiple, "data.csv"),
+        "wc did not process multiple files")
+    end)
+
+    addTest("grep plain, -i, -n and -in", "grep", function()
+      local _, plain = invoke("grep", "Beta", "sample.txt")
+      verify(contains(plain, "Beta"), "grep plain search failed")
+      local _, insensitive = invoke("grep", "-i", "beta", "sample.txt")
+      verify(contains(insensitive, "Beta"), "grep -i failed")
+      local _, numbered = invoke("grep", "-n", "Beta", "sample.txt")
+      verify(contains(numbered, "2:Beta"), "grep -n failed")
+      local _, combined = invoke("grep", "-in", "beta", "sample.txt")
+      verify(contains(combined, "2:Beta"), "grep -in failed")
+      local _, reverseCombined = invoke("grep", "-ni", "beta", "sample.txt")
+      verify(contains(reverseCombined, "2:Beta"), "grep -ni failed")
+      local _, multiple = invoke("grep", "alpha", "sample.txt", "same.txt")
+      local _, count = multiple:gsub("alpha", "")
+      verify(count == 4, "grep did not process multiple files")
+    end)
+  end
+
+  local function applicationTests()
+    addTest("edit usage without opening editor", "edit", function()
+      verify(invoke("edit") == 2, "edit usage status mismatch")
+    end)
+    addSkip("interactive Lua REPL", "lua", "Requires interactive keyboard input")
+    addSkip("interactive editor keyboard and mouse workflow", nil, "Requires screen interaction")
+
+    addTest("TinyArc pack and unpack round trip", "ta", function()
+      local payload = string.rep("ABRACADABRA\0", 128) .. string.char(0, 255, 1, 2)
+        .. string.rep("QQQQQQQQ", 96)
+      writeFixture("src/nested/repeated.bin", payload)
+      local packStatus, packOutput = runLine("ta pack src ta-selftest.ta")
+      verify(packStatus == 0, "ta pack failed: " .. tostring(packOutput))
+      local unpackStatus, unpackOutput = runLine("ta unpack ta-selftest.ta ta-unpacked")
+      verify(unpackStatus == 0, "ta unpack failed: " .. tostring(unpackOutput))
+      verify(api.readFile(path("ta-unpacked/nested/repeated.bin")) == payload,
+        "ta did not preserve binary or repeated data")
+      verify(fs.isDir(path("ta-unpacked/empty-nested")), "ta omitted an empty directory")
+
+      writeFixture("single source.bin", payload)
+      local filePackStatus, filePackOutput = runLine('ta pack "single source.bin" single-file.ta')
+      verify(filePackStatus == 0, "ta could not pack an individual file: " .. tostring(filePackOutput))
+      local fileUnpackStatus, fileUnpackOutput = runLine("ta unpack single-file.ta single-file-restored")
+      verify(fileUnpackStatus == 0, "ta could not unpack an individual file: " .. tostring(fileUnpackOutput))
+      verify(api.readFile(path("single-file-restored/single source.bin")) == payload,
+        "ta did not preserve the original file name or binary contents")
+      verify(runLine('ta pack "single source.bin" "single source.bin"') == 1,
+        "ta allowed an archive to overwrite its source file")
+    end)
+
+    addTest("TinyArc rejects corrupt archives and traversal paths", "ta", function()
+      writeFixture("ta-corrupt.ta", "\0")
+      local corruptStatus = runLine("ta unpack ta-corrupt.ta ta-corrupt-out")
+      verify(corruptStatus == 1, "ta accepted a truncated archive")
+
+      local escapeName = ".ta-escape-" .. tostring(testRoot:match("([%w%-]+)$") or "test")
+      local escapePath = fs.combine(api.APP_DIR, escapeName)
+      verify(not fs.exists(escapePath), "ta traversal test target already exists")
+      local malicious = textutils.serialize({ ["../" .. escapeName] = "must not escape" }, { compact = true })
+      writeFixture("ta-malicious.ta", malicious)
+      local traversalStatus = runLine("ta unpack ta-malicious.ta ta-malicious-out")
+      verify(traversalStatus == 1, "ta accepted a traversal entry")
+      verify(not fs.exists(escapePath), "ta wrote outside the extraction directory")
+    end)
+
+    addTest("external Lua applications load sibling modules", nil, function()
+      writeFixture("LibDeflate.lua", "return { test_value = 42 }\n")
+      writeFixture("module-smoke.lua", [[
+local LibDeflate = require("LibDeflate")
+assert(LibDeflate.test_value == 42, "wrong local module")
+print("local-module-loaded")
+]])
+      local status, output = runLine("module-smoke.lua")
+      verify(status == 0, "external Lua application returned " .. tostring(status))
+      verify(contains(output, "local-module-loaded"), "external program did not load its sibling module")
+    end)
+
+    addTest("bg rejects unexpected arguments", "bg", function()
+      local _, output = invoke("bg", "unexpected")
+      verify(contains(output, "Usage:"), "bg did not reject unexpected arguments")
+    end)
+
+    addTest("fg rejects a nonexistent tab", "fg", function()
+      local _, output = invoke("fg", "2147483647")
+      verify(contains(output, "not found") or contains(output, "Multishell"),
+        "fg did not reject an unknown tab or report missing Multishell")
+    end)
+
+    addTest("ps lists Multishell tabs", "ps", function() invoke("ps") end, false)
+
+    addTest("kill rejects an unknown tab", "kill", function()
+      local _, output = invoke("kill", "2147483647")
+      verify(contains(output, "not found") or contains(output, "unavailable"), "kill did not reject an unknown tab")
+    end)
+
+    addTest("nano alias usage without opening editor", nil, function()
+      verify(runLine("nano") == 2, "nano alias usage status mismatch")
+    end)
+  end
+
+  local function shellLanguageTests()
+    addTest("shell variables and arithmetic expansion", nil, function()
+      runLine("SELFTEST_NAME=Radiance")
+      local _, braced = runLine("echo ${SELFTEST_NAME}")
+      verify(contains(braced, "Radiance"), "braced parameter expansion failed")
+      local _, percent = runLine("echo %SELFTEST_NAME%")
+      verify(contains(percent, "Radiance"), "percent variable expansion failed")
+      local _, arithmetic = runLine("echo $((6 * 7))")
+      verify(contains(arithmetic, "42"), "arithmetic expansion failed")
+      runLine("LOCAL_ONLY=temporary echo scoped")
+      verify(api.getShellVariable("LOCAL_ONLY") == "", "command-local variable leaked into shell variables")
+    end)
+
+    addTest("output redirection creates, appends and isolates command output", nil, function()
+      local status, output = runLine('echo first > "redirect output.txt"')
+      verify(status == 0 and output == "", "write redirection leaked output or failed")
+      verify(readFixture("redirect output.txt") == "first\n", "single > did not replace file contents")
+      local appendStatus = runLine('echo second >> "redirect output.txt"')
+      verify(appendStatus == 0, "append redirection failed")
+      verify(readFixture("redirect output.txt") == "first\nsecond\n", ">> did not append")
+      local quotedStatus = runLine('echo "left > right" > literal-redirect.txt')
+      verify(quotedStatus == 0 and readFixture("literal-redirect.txt") == "left > right\n",
+        "quoted > was parsed as a redirection operator")
+      local substitutionStatus = runLine('echo $(echo generated) > substitution-redirect.txt')
+      verify(substitutionStatus == 0 and readFixture("substitution-redirect.txt") == "generated\n",
+        "command substitution leaked into or bypassed redirected output")
+      local copyStatus = runLine("cat sample.txt > cat-redirect.txt")
+      verify(copyStatus == 0 and readFixture("cat-redirect.txt") == readFixture("sample.txt"),
+        "redirection did not capture a built-in command")
+      writeFixture("redirect-external.lua",
+        'term.write("external term")\nprint("external print")\n')
+      local externalStatus = runLine("redirect-external.lua > external-redirect.txt")
+      local externalResult = readFixture("external-redirect.txt")
+      local termPosition = externalResult:find("external term", 1, true)
+      local printPosition = externalResult:find("external print", 1, true)
+      verify(externalStatus == 0 and termPosition and printPosition and termPosition < printPosition,
+        "redirection did not capture external terminal output in order")
+    end)
+
+    addTest("command substitution, status and if/elif/else", nil, function()
+      local _, substitution = runLine("echo $(echo generated)")
+      verify(contains(substitution, "generated"), "command substitution failed")
+      local _, chain = runLine("false && echo no || echo fallback")
+      verify(contains(chain, "fallback") and not contains(chain, "no"), "&&/|| execution failed")
+      local _, status = runLine("false; echo status-$?")
+      verify(contains(status, "status-1"), "exit status expansion failed")
+      local _, conditional = runLine("if test 1 -gt 2; then echo no; elif test 2 -gt 1; then echo elif-ok; else echo bad; fi")
+      verify(contains(conditional, "elif-ok") and not contains(conditional, "bad"), "if/elif/else failed")
+    end)
+
+    addTest("for, while, break, continue, functions and positional parameters", nil, function()
+      local _, simpleFor = runLine("for item in one two; do echo $item; done")
+      verify(contains(simpleFor, "one") and contains(simpleFor, "two"), "for loop failed")
+      local _, breakOutput = runLine("for item in one two three; do if test $item = two; then break; fi; echo $item; done")
+      verify(contains(breakOutput, "one") and not contains(breakOutput, "three"), "break failed")
+      local _, continueOutput = runLine("for item in one two three; do if test $item = two; then continue; fi; echo $item; done")
+      verify(contains(continueOutput, "one") and contains(continueOutput, "three")
+        and not contains(continueOutput, "two"), "continue failed")
+      runLine("COUNT=2")
+      local _, whileOutput = runLine("while test $COUNT -gt 0; do echo $COUNT; COUNT=$((COUNT - 1)); done")
+      verify(contains(whileOutput, "2") and contains(whileOutput, "1"), "while loop failed")
+      local _, functionOutput = runLine("greet() { echo Hello-$1-$#-$2; echo Args-$@; echo Star-$*; }; greet world again")
+      verify(contains(functionOutput, "Hello-world-2-again"), "function positional parameters failed")
+      verify(contains(functionOutput, "Args-world again"), "$@ expansion failed")
+      verify(contains(functionOutput, "Star-world again"), "$* expansion failed")
+      local returnStatus, returnOutput = runLine("finish() { echo before-return; return 7; echo after-return; }; finish")
+      verify(returnStatus == 7 and contains(returnOutput, "before-return")
+        and not contains(returnOutput, "after-return"), "return flow failed")
+    end)
+
+    addTest("completion suggestions", nil, function()
+      local dk = table.concat(api.complete("dk "), ",")
+      verify(contains(dk, "list") and contains(dk, "test"), "dk completion missing subcommands")
+      verify(contains(dk, "format"), "dk completion missing format")
+      local dkFormatPath = table.concat(api.complete("dk format "), ",")
+      verify(contains(dkFormatPath, "src/"), "dk format completion missing directory paths")
+      local dkFormatConfirm = table.concat(api.complete("dk format src "), ",")
+      verify(contains(dkFormatConfirm, "--yes"), "dk format completion missing --yes")
+      local ta = table.concat(api.complete("ta "), ",")
+      verify(contains(ta, "pack") and contains(ta, "unpack"), "ta completion missing actions")
+      local taPack = table.concat(api.complete("ta pack "), ",")
+      verify(contains(taPack, "single source.bin"), "ta pack completion omitted file paths")
+      local cp = table.concat(api.complete("cp -"), ",")
+      verify(contains(cp, "r") and contains(cp, "v"), "cp completion missing flags")
+      local du = table.concat(api.complete("du -"), ",")
+      verify(contains(du, "h") and not contains(du, "storage"), "du completion contains obsolete flags")
+      local less = table.concat(api.complete("less "), ",")
+      verify(contains(less, "sample.txt"), "less completion omitted files")
+      local hexdump = table.concat(api.complete("hexdump "), ",")
+      verify(contains(hexdump, "sample.txt"), "hexdump completion omitted files")
+      local lsFlags = table.concat(api.complete("ls -"), ",")
+      verify(contains(lsFlags, "a"), "ls completion omitted -a")
+      local lsPaths = table.concat(api.complete("ls -a "), ",")
+      verify(contains(lsPaths, "src/"), "ls -a completion omitted directory paths")
+      local headFlags = table.concat(api.complete("head -"), ",")
+      verify(contains(headFlags, "n"), "head completion omitted -n")
+      local man = table.concat(api.complete("man "), ",")
+      verify(contains(man, "cp"), "man alias completion omitted command names")
+    end)
+  end
+
+  local function runRecords()
+    for commandName in pairs(api.commands) do
+      if not covered[commandName] then
+        addSkip("command inventory: " .. commandName, commandName, "No safe automated scenario registered")
+      end
+    end
+
+    for _, item in ipairs(records) do
+      if item.skip then
+        skipped = skipped + 1
+        details[#details + 1] = "[SKIP] " .. item.name .. " :: " .. item.skip
+      else
+        shell.setDir(testRoot)
+        local ok, err, output = api.capture(function() return item.run() end)
+        pcall(shell.setDir, testRoot)
+        if ok then
+          passed = passed + 1
+          details[#details + 1] = "[PASS] " .. item.name
+        else
+          failed = failed + 1
+          details[#details + 1] = "[FAIL] " .. item.name .. " :: " .. tostring(err)
+        end
+        if item.logOutput and output and output ~= "" then
+          details[#details + 1] = "  output: " .. output:gsub("\n", "\n          "):sub(1, 1500)
+        end
+      end
+    end
+  end
+
+  local setupOk, setupError = pcall(prepare)
+  if not setupOk then
+    failed = failed + 1
+    details[#details + 1] = "[FAIL] test fixture setup :: " .. tostring(setupError)
+  else
+    filesystemTests()
+    storageTests()
+    utilityTests()
+    textTests()
+    applicationTests()
+    shellLanguageTests()
+    runRecords()
+  end
+
+  local cleanupOk, cleanupError = pcall(function()
+    if testRoot and fs.exists(testRoot) then fs.delete(testRoot) end
+  end)
+  api.restore(sandbox)
+  if not cleanupOk then
+    failed = failed + 1
+    details[#details + 1] = "[FAIL] test cleanup :: " .. tostring(cleanupError)
+  end
+
+  local summary = ("Radiance Shell %s self-test | %d passed, %d failed, %d skipped")
+    :format(api.VERSION, passed, failed, skipped)
+  return {
+    passed = passed,
+    failed = failed,
+    skipped = skipped,
+    summary = summary,
+    lines = details,
+  }
+end

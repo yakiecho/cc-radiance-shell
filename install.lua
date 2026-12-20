@@ -1,0 +1,275 @@
+local VERSION = "5.5.0"
+local RAW = "https://raw.githubusercontent.com/yakiecho/cc-radiance-shell/"
+local ARCHIVE_URL = RAW .. "main/rshell.ta"
+local UNPACKER_URL = RAW .. "main/rshell-unpack.lua"
+
+local APP_DIR = "/usr/lib/radiance-shell"
+local BACKUP_DIR = APP_DIR .. "/backup"
+local BACKUP_STARTUP = BACKUP_DIR .. "/startup_original.lua"
+local STARTUP = "/startup.lua"
+local STARTUP_STATE = BACKUP_DIR .. "/startup-existed"
+local STAGE = APP_DIR .. "/.install-stage"
+local ARCHIVE_PATH = STAGE .. "/rshell.ta"
+local UNPACKER_PATH = STAGE .. "/rshell-unpack.lua"
+local EXTRACTED_DIR = STAGE .. "/extracted"
+
+local STARTUP_MARKER = "local RADIANCE_SHELL_BOOTSTRAP = true"
+local RESTORE_MARKER = "local RADIANCE_SHELL_RESTORE_POINT = true\n"
+local STARTUP_TEMPLATE = [[local RADIANCE_SHELL_BOOTSTRAP = true
+local init = "/usr/lib/radiance-shell/init.lua"
+
+if fs.exists(init) then
+  shell.run(init)
+end
+
+local RADIANCE_SHELL_RESTORE_POINT = true
+%s
+]]
+
+local APP_FILES = { "init.lua", "rshell.lua" }
+local LEGACY_FILES = { "install.lua", "tests" }
+
+local function ensure(path)
+  if path == "" or path == "/" or fs.exists(path) then return end
+  ensure(fs.getDir(path))
+  fs.makeDir(path)
+end
+
+local function readFile(path)
+  if not fs.exists(path) then return nil end
+  local handle = fs.open(path, "r")
+  if not handle then return nil end
+  local value = handle.readAll()
+  handle.close()
+  return value
+end
+
+local function writeFile(path, value, binary)
+  ensure(fs.getDir(path))
+  local handle, err = fs.open(path, binary and "wb" or "w")
+  if not handle then error(err or ("Cannot open " .. path), 0) end
+  handle.write(value)
+  handle.close()
+end
+
+local function addAppToPath()
+  if not shell or type(shell.path) ~= "function" or type(shell.setPath) ~= "function" then
+    return
+  end
+
+  local path = shell.path() or ""
+  for entry in path:gmatch("[^:]+") do
+    if entry == APP_DIR then return end
+  end
+  shell.setPath(path == "" and APP_DIR or (path .. ":" .. APP_DIR))
+end
+
+local function request(url, label, binary)
+  local response, err = http.get(url, nil, binary == true)
+  if not response then
+    error("Download failed for " .. tostring(label or url) .. ": " .. tostring(err), 0)
+  end
+
+  local code = response.getResponseCode and response.getResponseCode() or 200
+  local ok, body = pcall(response.readAll)
+  pcall(response.close)
+
+  if not ok then error("Could not read " .. tostring(label or url) .. ": " .. tostring(body), 0) end
+  if code < 200 or code >= 300 then error("HTTP " .. code .. " for " .. tostring(label or url), 0) end
+  if type(body) ~= "string" or body == "" then error("Empty response: " .. tostring(label or url), 0) end
+  return body
+end
+
+local function downloadDistribution()
+  print("Downloading rshell.ta...")
+  local archive = request(ARCHIVE_URL, "rshell.ta", true)
+  print("Downloading rshell-unpack.lua...")
+  local unpacker = request(UNPACKER_URL, "rshell-unpack.lua", false)
+  return archive, unpacker
+end
+
+local function askYesNo(message, default)
+  write(message .. (default and " [Y/n] " or " [y/N] "))
+  local answer = (read() or ""):lower():match("^%s*(.-)%s*$")
+  if answer == "" then return default end
+  return answer == "y" or answer == "yes"
+end
+
+local function findWritableDisk()
+  if not disk or type(disk.getMountPath) ~= "function"
+    or not peripheral or type(peripheral.getNames) ~= "function" then
+    return nil
+  end
+
+  local ok, names = pcall(peripheral.getNames)
+  if not ok or type(names) ~= "table" then return nil end
+
+  for _, side in ipairs(names) do
+    local typeOk, peripheralType = pcall(peripheral.getType, side)
+    if typeOk and peripheralType == "drive" then
+      local mountOk, mount = pcall(disk.getMountPath, side)
+      if mountOk and type(mount) == "string" and mount ~= "" then
+        local readOnly = false
+        if fs.isReadOnly then
+          local readOnlyOk, value = pcall(fs.isReadOnly, mount)
+          readOnly = not readOnlyOk or value == true
+        end
+        if not readOnly then return mount end
+      end
+    end
+  end
+
+  return nil
+end
+
+local function offerFloppyCopy()
+  if not askYesNo("Copy rshell.ta and rshell-unpack.lua to a floppy disk?", false) then
+    return nil, nil
+  end
+
+  local mount = findWritableDisk()
+  if not mount then
+    printError("No writable data disk found. Insert a formatted floppy and try again.")
+    return nil, nil
+  end
+
+  local archive, unpacker = downloadDistribution()
+  writeFile(fs.combine(mount, "rshell.ta"), archive, true)
+  writeFile(fs.combine(mount, "rshell-unpack.lua"), unpacker, false)
+  print("Saved rshell.ta and rshell-unpack.lua to " .. mount)
+  return archive, unpacker
+end
+
+local function prepareStage(archive, unpacker)
+  if fs.exists(STAGE) then fs.delete(STAGE) end
+  ensure(STAGE)
+
+  archive = archive or request(ARCHIVE_URL, "rshell.ta", true)
+  unpacker = unpacker or request(UNPACKER_URL, "rshell-unpack.lua", false)
+
+  writeFile(ARCHIVE_PATH, archive, true)
+  writeFile(UNPACKER_PATH, unpacker, false)
+
+  print("Extracting Radiance Shell...")
+  local ok = shell.run(UNPACKER_PATH, ARCHIVE_PATH, EXTRACTED_DIR)
+  if not ok then error("Archive extraction failed.", 0) end
+
+  for _, name in ipairs(APP_FILES) do
+    local staged = fs.combine(EXTRACTED_DIR, name)
+    if not fs.exists(staged) or fs.isDir(staged) then
+      error("Extracted file is missing: " .. name, 0)
+    end
+  end
+end
+
+local function installFiles()
+  local currentStartup = readFile(STARTUP)
+  local alreadyInstalled = currentStartup
+    and currentStartup:find(STARTUP_MARKER, 1, true) ~= nil
+
+  ensure(BACKUP_DIR)
+
+  if not fs.exists(STARTUP_STATE) then
+    if currentStartup ~= nil then
+      fs.copy(STARTUP, BACKUP_STARTUP)
+    end
+    writeFile(STARTUP_STATE, currentStartup ~= nil and "1" or "0")
+  end
+
+  for _, name in ipairs(APP_FILES) do
+    local staged = fs.combine(EXTRACTED_DIR, name)
+    local target = fs.combine(APP_DIR, name)
+
+    if fs.exists(target) then fs.delete(target) end
+    ensure(fs.getDir(target))
+    fs.move(staged, target)
+  end
+
+  for _, name in ipairs(LEGACY_FILES) do
+    local target = fs.combine(APP_DIR, name)
+    if fs.exists(target) then fs.delete(target) end
+  end
+
+  if not alreadyInstalled then
+    writeFile(STARTUP, string.format(STARTUP_TEMPLATE, currentStartup or ""))
+  end
+end
+
+local function install(archive, unpacker)
+  if not http or type(http.get) ~= "function" then
+    error("HTTP API unavailable. Enable HTTP in CC:Tweaked settings.", 0)
+  end
+  if not shell or type(shell.run) ~= "function" then
+    error("Shell API unavailable.", 0)
+  end
+
+  print("Radiance Shell installer " .. VERSION)
+  print("The package contains only radiance-shell runtime files.")
+  ensure(APP_DIR)
+
+  local ok, err = pcall(function()
+    prepareStage(archive, unpacker)
+    installFiles()
+  end)
+
+  if fs.exists(STAGE) then fs.delete(STAGE) end
+  if not ok then error(err, 0) end
+
+  addAppToPath()
+  print("Radiance Shell installed. Reboot to start it.")
+end
+
+local function uninstall()
+  local previousStartup = readFile(STARTUP_STATE)
+  local currentStartup = readFile(STARTUP)
+  local keepBackup = false
+
+  if currentStartup and currentStartup:find(STARTUP_MARKER, 1, true) then
+    local _, markerEnd = currentStartup:find(RESTORE_MARKER, 1, true)
+
+    if markerEnd then
+      local original = currentStartup:sub(markerEnd + 1)
+      if previousStartup == "1" then
+        writeFile(STARTUP, original)
+      else
+        fs.delete(STARTUP)
+      end
+    else
+      keepBackup = true
+    end
+  elseif not currentStartup and previousStartup == "1" and fs.exists(BACKUP_STARTUP) then
+    fs.copy(BACKUP_STARTUP, STARTUP)
+  elseif currentStartup and previousStartup == "1" then
+    keepBackup = true
+  end
+
+  for _, name in ipairs(APP_FILES) do
+    local target = fs.combine(APP_DIR, name)
+    if fs.exists(target) then fs.delete(target) end
+  end
+  for _, name in ipairs(LEGACY_FILES) do
+    local target = fs.combine(APP_DIR, name)
+    if fs.exists(target) then fs.delete(target) end
+  end
+
+  if fs.exists(STAGE) then fs.delete(STAGE) end
+  if not keepBackup and fs.exists(BACKUP_DIR) then fs.delete(BACKUP_DIR) end
+
+  print("Radiance Shell removed.")
+end
+
+local mode = ...
+local ok, err = pcall(function()
+  if mode == "uninstall" then
+    uninstall()
+  else
+    local archive, unpacker = offerFloppyCopy()
+    if askYesNo("Install Radiance Shell on this computer now?", true) then
+      install(archive, unpacker)
+    else
+      print("Portable package is ready on the floppy disk.")
+    end
+  end
+end)
+
+if not ok then printError("Installer failed: " .. tostring(err)) end

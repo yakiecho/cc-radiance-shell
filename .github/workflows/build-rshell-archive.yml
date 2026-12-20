@@ -1,0 +1,60 @@
+name: Build Radiance Shell archive
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "radiance-shell/init.lua"
+      - "radiance-shell/rshell.lua"
+      - "radiance-shell/tests/selftest.lua"
+      - "tools/build_rshell_archive.py"
+      - ".github/workflows/build-rshell-archive.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: rshell-archive-main
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Check Lua syntax
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y lua5.2
+          luac5.2 -p install.lua
+          luac5.2 -p rshell-unpack.lua
+          luac5.2 -p radiance-shell/init.lua
+          luac5.2 -p radiance-shell/rshell.lua
+          luac5.2 -p radiance-shell/tests/selftest.lua
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build rshell.ta
+        run: python tools/build_rshell_archive.py
+
+      - name: Commit archive to main
+        run: |
+          if git diff --quiet -- rshell.ta; then
+            echo "rshell.ta is already up to date."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add rshell.ta
+          git commit -m "Update"
+          git push origin HEAD:main
