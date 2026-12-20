@@ -34,7 +34,12 @@ local shellVariables = {}
 local shellFunctions = {}
 local shellArguments = { [0] = "rshell" }
 local commandEnv = {}
-local previousDirectory = fs.combine("/", shell.dir())
+local function absoluteShellDir()
+  local dir = shell.dir()
+  if dir == "" then return "/" end
+  return dir:sub(1, 1) == "/" and dir or ("/" .. dir)
+end
+local previousDirectory = absoluteShellDir()
 local processStopSignal = {}
 local lastStatus = 0
 local pendingScript = ""
@@ -607,7 +612,7 @@ command("cd", "Change directory", function(args)
   end
   local resolved = shell.resolve(target)
   if not resolved then out(colors and colors.red or 1, "Directory not found: " .. target); return 1 end
-  local old = fs.combine("/", shell.dir())
+  local old = absoluteShellDir()
   local ok, err = pcall(shell.setDir, resolved)
   if not ok then out(colors and colors.red or 1, err); return 1 end
   previousDirectory = old
