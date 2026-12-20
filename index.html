@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080d12">
+  <meta name="description" content="Radiance Shell is an interactive UNIX-like shell for CC:Tweaked, with command history, shell scripting, Readline support, Lua REPL and scrollback terminal.">
+  <title>Radiance Shell — A better terminal for CC:Tweaked</title>
+  <link rel="stylesheet" href="./site.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container nav">
+      <a class="brand" href="./" aria-label="Radiance Shell home">
+        <span class="brand-mark">&gt;_</span>
+        <span>RADIANCE<small>SHELL / CC:TWEAKED</small></span>
+      </a>
+      <nav class="nav-links" aria-label="Main navigation">
+        <a href="#features">Features</a>
+        <a href="#readme">Documentation</a>
+        <a href="https://github.com/yakiecho/cc-radiance-shell" target="_blank" rel="noreferrer">GitHub ↗</a>
+      </nav>
+      <a class="nav-cta" href="./install.html" download="install.html">Get install.html <span aria-hidden="true">↓</span></a>
+    </div>
+  </header>
+
+  <main>
+    <section class="container hero">
+      <div>
+        <div class="eyebrow">A command-line environment for CC:Tweaked</div>
+        <h1>Your terminal.<br><span>Your rules.</span></h1>
+        <p class="hero-copy">Radiance Shell brings a UNIX-like command experience to CC:Tweaked. Work with shell scripts, a Lua REPL, command history, Readline-style editing and a scrollback terminal.</p>
+        <div class="hero-actions">
+          <a class="button button-primary" href="./install.html" download="install.html">Download install.html <span class="arrow">↓</span></a>
+          <a class="button button-secondary" href="#readme">Explore the documentation <span class="arrow">↘</span></a>
+        </div>
+        <div class="hero-meta">
+          <span><i></i> BUILT FOR CC:TWEAKED</span>
+          <span><i></i> LUA</span>
+          <span><i></i> OPEN SOURCE</span>
+        </div>
+      </div>
+
+      <div class="terminal-wrap" aria-label="Terminal preview">
+        <div class="terminal-glow"></div>
+        <div class="terminal">
+          <div class="terminal-bar">
+            <div class="terminal-dots"><b></b><b></b><b></b></div>
+            <div class="terminal-title">RADIANCE / SHELL</div>
+            <div class="terminal-title">CC:T</div>
+          </div>
+          <div class="terminal-body">
+            <div class="terminal-line"><span class="prompt">root@computer:~$</span><span class="command">help</span></div>
+            <div class="terminal-line"><span class="accent">Radiance Shell</span></div>
+            <div class="terminal-line"><span>Type help &lt;command&gt; for details.</span></div>
+            <div class="terminal-divider"></div>
+            <div class="terminal-line"><span class="prompt">root@computer:~$</span><span class="command">lua</span></div>
+            <div class="terminal-line"><span class="comment">-- Lua REPL</span></div>
+            <div class="terminal-line"><span class="command">local craft = "CraftOS"</span></div>
+            <div class="terminal-line"><span class="command">print("Hello, " .. craft)</span></div>
+            <div class="terminal-line"><span class="accent">Hello, CraftOS</span></div>
+            <div class="terminal-divider"></div>
+            <div class="terminal-line"><span class="prompt">root@computer:~$</span><span class="terminal-cursor"></span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="features">
+      <div class="container">
+        <div class="section-heading">
+          <div>
+            <div class="kicker">What’s inside</div>
+            <h2>Familiar tools.<br>Made for CraftOS.</h2>
+          </div>
+          <p class="section-intro">A compact shell with a deeper command line, interactive editing and utilities for everyday work in CC:Tweaked.</p>
+        </div>
+        <div class="feature-grid">
+          <article class="feature-card">
+            <div class="feature-icon">$_</div>
+            <h3>Shell language</h3>
+            <p>Command lists, variables, arithmetic and command substitution, conditionals, loops and shell functions.</p>
+          </article>
+          <article class="feature-card">
+            <div class="feature-icon">λ</div>
+            <h3>Lua REPL</h3>
+            <p>Evaluate expressions, work with multi-line functions and inspect readable tables in the CraftOS environment.</p>
+          </article>
+          <article class="feature-card">
+            <div class="feature-icon">⌨</div>
+            <h3>Line editing</h3>
+            <p>Keyboard shortcuts, command history, completion suggestions and word-wise cursor movement.</p>
+          </article>
+          <article class="feature-card">
+            <div class="feature-icon">▤</div>
+            <h3>Clipboard</h3>
+            <p>Use the client clipboard and an internal clipboard with selection, copy, paste and log support.</p>
+          </article>
+          <article class="feature-card">
+            <div class="feature-icon">⌕</div>
+            <h3>File utilities</h3>
+            <p>Browse and process text and files with tools such as less, grep, find, hexdump, diff and more.</p>
+          </article>
+          <article class="feature-card">
+            <div class="feature-icon">▱</div>
+            <h3>TinyArc archives</h3>
+            <p>Pack files or directories into .ta archives and restore their directory structure with the ta command.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container">
+        <div class="install-band">
+          <div>
+            <div class="kicker">Ready when you are</div>
+            <h3>Bring Radiance to your computer.</h3>
+            <p>Download the standalone installation guide, then follow the steps inside.</p>
+          </div>
+          <a class="button button-primary" href="./install.html" download="install.html">Download install.html <span class="arrow">↓</span></a>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="readme">
+      <div class="container">
+        <div class="section-heading">
+          <div>
+            <div class="kicker">Project documentation</div>
+            <h2>Everything in one place.</h2>
+          </div>
+          <p class="section-intro">The project README is shown below directly from the repository. Its source file is not modified.</p>
+        </div>
+        <div class="readme-frame">
+          <div class="readme-top">
+            <span>README.md · main</span>
+            <a href="https://github.com/yakiecho/cc-radiance-shell/blob/main/README.md" target="_blank" rel="noreferrer">Open original on GitHub ↗</a>
+          </div>
+          <article class="readme-content" id="readme-content" aria-live="polite">
+            <div class="readme-placeholder">Loading README.md…</div>
+          </article>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <a class="brand" href="./"><span class="brand-mark">&gt;_</span><span>RADIANCE<small>SHELL / CC:TWEAKED</small></span></a>
+      <div class="footer-links">
+        <a href="https://github.com/yakiecho/cc-radiance-shell" target="_blank" rel="noreferrer">Source code</a>
+        <a href="https://github.com/yakiecho/cc-radiance-shell/issues" target="_blank" rel="noreferrer">Issues</a>
+        <a href="./install.html">Installation</a>
+      </div>
+      <span>Built for ComputerCraft.</span>
+    </div>
+  </footer>
+
+  <script src="https://cdn.jsdelivr.net/npm/marked@15.0.7/marked.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/dompurify@3.2.6/dist/purify.min.js"></script>
+  <script>
+    (async function () {
+      var target = document.getElementById("readme-content");
+      function escapeHtml(value) {
+        return value.replace(/[&<>"']/g, function (char) {
+          return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[char];
+        });
+      }
+      try {
+        var response = await fetch("./README.md", { cache: "no-cache" });
+        if (!response.ok) throw new Error("README.md could not be loaded.");
+        var markdown = await response.text();
+        if (window.marked && window.DOMPurify) {
+          target.innerHTML = window.DOMPurify.sanitize(window.marked.parse(markdown));
+        } else {
+          target.innerHTML = "<pre><code>" + escapeHtml(markdown) + "</code></pre>";
+        }
+      } catch (error) {
+        target.innerHTML = '<div class="readme-placeholder">README.md could not be loaded here. <a href="./README.md">Open the original README.md</a> or visit <a href="https://github.com/yakiecho/cc-radiance-shell/blob/main/README.md">the main branch on GitHub</a>.</div>';
+      }
+    })();
+  </script>
+</body>
+</html>
