@@ -20,7 +20,7 @@
         <a href="./#readme">Documentation</a>
         <a href="https://github.com/yakiecho/cc-radiance-shell" target="_blank" rel="noreferrer">GitHub ↗</a>
       </nav>
-      <a class="nav-cta" href="./install.html" download="install.html">Download this page ↓</a>
+      <a class="nav-cta" href="https://github.com/yakiecho/cc-radiance-shell/blob/main/install.lua" target="_blank" rel="noreferrer">Open install.lua ↗</a>
     </div>
   </header>
 
@@ -29,7 +29,7 @@
       <a class="back-link" href="./">← Back to Radiance Shell</a>
       <div class="eyebrow" style="margin-top: 25px;">Installation guide</div>
       <h1>Get Radiance<br><span style="color: var(--lime);">up and running.</span></h1>
-      <p>Use the installer on a CC:Tweaked computer. It downloads the shell files, sets up the startup entry and adds the shell to the command path.</p>
+      <p>Download the official <code>install.lua</code> from the project's main branch with wget or a Pastebin mirror, then run it on your CC:Tweaked computer.</p>
     </section>
 
     <section class="install-layout">
@@ -37,13 +37,26 @@
         <div class="step">
           <div class="step-number">01</div>
           <div>
-            <h2>Download the installer</h2>
-            <p>Run this command in the CC:Tweaked terminal. It saves the installer as <code>install.lua</code> in the current directory.</p>
+            <h2>Download from GitHub with wget</h2>
+            <p>This command downloads the current installer from the <code>main</code> branch and saves it as <code>install.lua</code>.</p>
             <div class="command-box">
-              <code id="download-command">wget https://raw.githubusercontent.com/yakiecho/cc-radiance-shell/main/install.lua install.lua</code>
-              <button type="button" data-copy="download-command">COPY</button>
+              <code id="wget-command">wget https://raw.githubusercontent.com/yakiecho/cc-radiance-shell/main/install.lua install.lua</code>
+              <button type="button" data-copy="wget-command">COPY</button>
             </div>
-            <p style="margin-top: 12px;">Or <a class="back-link" href="https://raw.githubusercontent.com/yakiecho/cc-radiance-shell/main/install.lua" target="_blank" rel="noreferrer">open install.lua on GitHub’s raw file host ↗</a>.</p>
+            <p style="margin-top: 12px;">You can also <a class="back-link" href="https://github.com/yakiecho/cc-radiance-shell/blob/main/install.lua" target="_blank" rel="noreferrer">open install.lua on GitHub ↗</a>.</p>
+          </div>
+        </div>
+
+        <div class="step">
+          <div class="step-number">02</div>
+          <div>
+            <h2>Download from Pastebin</h2>
+            <p>Use this method after the installer has been published to Pastebin. Replace the placeholder with the actual Pastebin paste ID.</p>
+            <div class="command-box">
+              <code id="pastebin-command">pastebin get PASTEBIN_ID install.lua</code>
+              <button type="button" data-copy="pastebin-command">COPY</button>
+            </div>
+            <p style="margin-top: 12px;">A Pastebin ID has not been configured yet. The GitHub <code>wget</code> method is ready to use now.</p>
           </div>
         </div>
 
@@ -51,7 +64,7 @@
           <div class="step-number">02</div>
           <div>
             <h2>Run the installer</h2>
-            <p>Start the downloaded Lua file from the shell:</p>
+            <p>After downloading it with either method, start the Lua file from the shell:</p>
             <div class="command-box">
               <code id="run-command">install.lua</code>
               <button type="button" data-copy="run-command">COPY</button>
@@ -83,8 +96,8 @@
           <li>Reboot after the installer reports success.</li>
         </ul>
         <div class="notice">The installer creates a startup entry. If a startup file already exists, it preserves the previous contents as part of the installation process.</div>
-        <a class="button button-primary" href="https://raw.githubusercontent.com/yakiecho/cc-radiance-shell/main/install.lua" target="_blank" rel="noreferrer">Open install.lua <span class="arrow">↗</span></a>
-        <a class="button button-secondary" href="https://github.com/yakiecho/cc-radiance-shell" target="_blank" rel="noreferrer">View source on GitHub <span class="arrow">↗</span></a>
+        <a class="button button-primary" href="https://github.com/yakiecho/cc-radiance-shell/blob/main/install.lua" target="_blank" rel="noreferrer">Open install.lua on GitHub <span class="arrow">↗</span></a>
+        <a class="button button-secondary" href="https://github.com/yakiecho/cc-radiance-shell" target="_blank" rel="noreferrer">View source repository <span class="arrow">↗</span></a>
       </aside>
     </section>
   </main>
