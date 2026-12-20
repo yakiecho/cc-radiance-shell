@@ -381,7 +381,7 @@ command("help", "Show the command help", function(args)
     { "Text processing", { "cat", "less", "paste", "links", "head", "tail", "grep", "wc", "sort", "uniq", "cut", "diff", "echo", "printf" } },
     { "Shell and configuration", { "help", "man", "history", "alias", "unalias", "export", "unset", "env", "clip", "which", "config", "bg", "fg" } },
     { "System", { "whoami", "version", "sysinfo", "label", "uptime", "date", "sleep", "dk", "ps", "kill", "test", "[", "true", "false", "selftest" } },
-    { "Development", { "edit", "nano", "lua", "seq", "ta", "clear", "cls", "clr" } }
+    { "Development", { "edit", "nano", "lua", "seq", "ta", "cls"} }
   }
 
   for _, group in ipairs(groups) do
@@ -404,9 +404,7 @@ local function clearTerminal()
   term.setCursorPos(1, 1)
   return 0
 end
-command("clear", "Clear the terminal", clearTerminal)
 command("cls", "Clear the terminal", clearTerminal)
-command("clr", "Clear the terminal", clearTerminal)
 command("pwd", "Print the current directory", function() print("/" .. shell.dir()) end)
 command("cd", "Change directory", function(args)
   local target = args[2] or "/"
@@ -1513,50 +1511,176 @@ end)
 
 command("file", "Identify file types", function(args)
   if not args[2] then usage("file <path>..."); return 2 end
+
+  local signatures = {
+    {"\137PNG\r\n\26\n", "PNG image"},
+    {"\255\216\255", "JPEG image"},
+    {"GIF87a", "GIF image"},
+    {"GIF89a", "GIF image"},
+    {"BM", "BMP image"},
+    {"%PDF-", "PDF document"},
+    {"\127ELF", "ELF executable"},
+    {"MZ", "Windows executable"},
+    {"\27Lua", "Lua bytecode"},
+    {"SQLite format 3\0", "SQLite database"},
+    {"OggS", "Ogg media"},
+    {"fLaC", "FLAC audio"},
+    {"ID3", "MP3 audio"}
+  }
+
+  local ccApi = {
+    "peripheral%.", "redstone%.", "rednet%.", "turtle%.",
+    "term%.", "fs%.", "shell%.", "textutils%.",
+    "paintutils%.", "multishell%."
+  }
+
+  local mcCommands = {
+    execute=true, say=true, summon=true, setblock=true,
+    fill=true, give=true, tp=true, teleport=true,
+    scoreboard=true, data=true, ["function"]=true,
+    tellraw=true, particle=true, playsound=true,
+    effect=true, gamerule=true, loot=true, tag=true
+  }
+
+  local function detect(data, size)
+    for _, sig in ipairs(signatures) do
+      if data:sub(1, #sig[1]) == sig[1] then return sig[2] end
+    end
+
+    if data:sub(1, 2) == "\31\139" then return "GZIP archive" end
+
+    if data:sub(1, 4) == "RIFF" then
+      local f = data:sub(9, 12)
+      if f == "WEBP" then return "WebP image" end
+      if f == "WAVE" then return "WAV audio" end
+      if f == "AVI " then return "AVI video" end
+    end
+
+    if data:sub(5, 8) == "ftyp" then return "MP4 media" end
+
+    if data:sub(1, 4) == "PK\003\004"
+      or data:sub(1, 4) == "PK\005\006"
+      or data:sub(1, 4) == "PK\007\008" then
+      if data:find("word/document.xml", 1, true) then return "Word document" end
+      if data:find("xl/workbook.xml", 1, true) then return "Excel document" end
+      if data:find("ppt/presentation.xml", 1, true) then return "PowerPoint document" end
+      return "ZIP archive"
+    end
+
+    if size >= 8192 and size % 4096 == 0 then
+      local sectors, valid = size / 4096, 0
+      for i = 1, math.min(1024, #data / 4) do
+        local p = (i - 1) * 4 + 1
+        local a, b, c, d = data:byte(p, p + 3)
+        local offset = a * 65536 + b * 256 + c
+        if offset > 0 then
+          if offset >= 2 and d > 0 and offset + d <= sectors then
+            valid = valid + 1
+          else
+            return nil
+          end
+        end
+      end
+      if valid > 0 then return "Minecraft Anvil region" end
+    end
+
+    if data:byte(1) == 10 then
+      local n = (data:byte(2) or 0) * 256 + (data:byte(3) or 0)
+      local p = 4 + n
+      local tag = data:byte(p)
+      if p <= #data and tag and tag <= 12 then
+        return "Minecraft NBT data"
+      end
+    end
+
+    local width, rows, nfp = nil, 0, true
+    for line in data:gmatch("[^\r\n]+") do
+      if not line:match("^%x+$") or (width and #line ~= width) then
+        nfp = false
+        break
+      end
+      width, rows = #line, rows + 1
+    end
+    if nfp and rows >= 2 and width >= 2 then
+      return "CC:Tweaked NFP image"
+    end
+
+    local lower = data:lower()
+
+    if lower:match("^%s*<!doctype%s+html") or lower:match("<html[%s>]") then
+      return "HTML document"
+    end
+
+    if lower:match("^%s*<%?xml") then
+      if lower:find("<svg[%s>]", 1) then return "SVG image" end
+      return "XML document"
+    end
+
+    local decoder = textutils.unserializeJSON or textutils.unserialiseJSON
+    if decoder then
+      local ok, value = pcall(decoder, data)
+      if ok and value ~= nil then
+        if lower:find('"pack_format"', 1, true)
+          and lower:find('"pack"', 1, true) then
+          return "Minecraft pack metadata"
+        end
+        return "JSON data"
+      end
+    end
+
+    local ok, chunk = pcall(load, data)
+    if ok and chunk then
+      for _, pattern in ipairs(ccApi) do
+        if lower:find(pattern) then return "CC:Tweaked Lua source" end
+      end
+      return "Lua source"
+    end
+
+    local matches = 0
+    for line in lower:gmatch("[^\r\n]+") do
+      local cmd = line:match("^%s*/?([%a_]+)%s")
+      if cmd and mcCommands[cmd] then matches = matches + 1 end
+    end
+    if matches > 0 then return "Minecraft function" end
+
+    local controls = 0
+    for i = 1, #data do
+      local b = data:byte(i)
+      if b == 0 or (b < 32 and b ~= 9 and b ~= 10 and b ~= 13) then
+        controls = controls + 1
+      end
+    end
+
+    if data:find("\0", 1, true) or controls > #data * 0.01 then
+      return "Binary data"
+    end
+
+    if data:match("^#!") then return "Script" end
+    return "Text data"
+  end
+
   local failed = false
+
   for i = 2, #args do
     local name = args[i]
     local path = shell.resolve(name)
+
     if not path or not fs.exists(path) then
       out(colors.red, "file: cannot open " .. tostring(name))
       failed = true
     elseif fs.isDir(path) then
       print(name .. ": directory")
     else
-      local data, readError = readBinaryFile(path, 4096)
-      local sizeOk, fileSize = pcall(fs.getSize, path)
-      if data == nil or not sizeOk or type(fileSize) ~= "number" then
-        out(colors.red, "file: " .. tostring(readError or fileSize or "cannot get file size"))
+      local data, err = readBinaryFile(path, 8192)
+      local ok, size = pcall(fs.getSize, path)
+
+      if not data or not ok then
+        out(colors.red, "file: " .. tostring(err or "read error"))
         failed = true
-      elseif fileSize == 0 then
+      elseif size == 0 then
         print(name .. ": empty")
       else
-        local kind
-        if data:sub(1, 8) == "\137PNG\r\n\26\n" then kind = "PNG image data"
-        elseif data:sub(1, 3) == "\255\216\255" then kind = "JPEG image data"
-        elseif data:sub(1, 6) == "GIF87a" or data:sub(1, 6) == "GIF89a" then kind = "GIF image data"
-        elseif data:sub(1, 5) == "%PDF-" then kind = "PDF document"
-        elseif data:sub(1, 4) == "PK\003\004" then kind = "ZIP archive data"
-        elseif data:sub(1, 2) == "\31\139" then kind = "gzip compressed data"
-        elseif data:sub(1, 4) == "\27Lua" then kind = "Lua bytecode"
-        else
-          local controls = 0
-          local sample = data:sub(1, math.min(#data, 4096))
-          for j = 1, #sample do
-            local byte = sample:byte(j)
-            if byte == 0 or (byte < 32 and byte ~= 9 and byte ~= 10 and byte ~= 13) then controls = controls + 1 end
-          end
-          if sample:find("\0", 1, true) or controls > math.max(1, math.floor(#sample * 0.01)) then kind = "binary data"
-          else
-            local lower = name:lower()
-            if lower:match("%.lua$") then kind = "Lua source text"
-            elseif lower:match("%.json$") then kind = "JSON text"
-            elseif lower:match("%.html?$") then kind = "HTML text"
-            elseif lower:match("%.csv$") then kind = "CSV text"
-            else kind = "ASCII/UTF-8 text" end
-          end
-        end
-        print(name .. ": " .. kind .. ", " .. formatBytes(fileSize, true))
+        print(name .. ": " .. (detect(data, size) or "unknown data"))
       end
     end
   end
@@ -1895,10 +2019,10 @@ command("lua", "Start the Lua REPL", function()
   if not ok then out(colors.red, tostring(err)); return 1 end
   return 0
 end)
-command("bg", "Launch another Radiance Shell in a background multishell tab", function(args)
+command("bg", "Launch another Radiance Shell as multishell tab", function(args)
   if args[2] then usage("bg"); return end
   if not multishell or type(multishell.launch) ~= "function" then
-    out(colors and colors.red or 1, "Background terminals require an advanced computer with Multishell.")
+    out(colors and colors.red or 1, "Require an advanced computer with Multishell.")
     return
   end
   local tab = multishell.launch(_ENV, APP_DIR .. "/rshell.lua")
