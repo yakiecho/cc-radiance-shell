@@ -1,4 +1,4 @@
-local VERSION = "1.8.5"
+local VERSION = "1.8.6"
 
 -- files && dirs
 local APP_DIR = "/usr/lib/radiance-shell"
@@ -34,6 +34,8 @@ local shellVariables = {}
 local shellFunctions = {}
 local shellArguments = { [0] = "rshell" }
 local commandEnv = {}
+local previousDirectory = shell.dir()
+local processStopSignal = {}
 local lastStatus = 0
 local pendingScript = ""
 local exitRequested = false
@@ -130,6 +132,178 @@ end
 clipboard = readFile(CLIPBOARD) or ""
 
 ensure(APP_DIR); ensure(HISTORY_DIR)
+
+
+local FILE_TIMES_PATH = APP_DIR .. "/file_times"
+local LINKS_PATH = APP_DIR .. "/links.db"
+local FILE_TIMES_KEY = fs.combine("/", FILE_TIMES_PATH)
+local LINKS_KEY = fs.combine("/", LINKS_PATH)
+local nativeFsOpen = fs.open
+local nativeShellResolve = shell.resolve
+local fileTimes = unserialise(readFile(FILE_TIMES_PATH), {})
+local links = unserialise(readFile(LINKS_PATH), {})
+local function pathKey(path) return fs.combine("/", path) end
+local function nowMilliseconds()
+  return os.epoch and os.epoch("utc") or math.floor(os.clock() * 1000)
+end
+local function saveTable(path, value)
+  local handle = nativeFsOpen(path, "w")
+  if not handle then return false end
+  handle.write(serialise(value))
+  handle.close()
+  return true
+end
+local function saveFileTimes()
+  return saveTable(FILE_TIMES_PATH, fileTimes)
+end
+local function saveLinks()
+  return saveTable(LINKS_PATH, links)
+end
+local function markFileTime(path, existed)
+  local key = pathKey(path)
+  if key == FILE_TIMES_KEY or key == LINKS_KEY then return end
+  local item = fileTimes[key] or {}
+  local now = nowMilliseconds()
+  if not existed and not item.created then item.created = now end
+  item.modified = now
+  fileTimes[key] = item
+  saveFileTimes()
+end
+local function clearFileTimes(path)
+  local key = pathKey(path)
+  local changed = false
+  for name in pairs(fileTimes) do
+    if name == key or name:sub(1, #key + 1) == key .. "/" then
+      fileTimes[name] = nil
+      changed = true
+    end
+  end
+  if changed then saveFileTimes() end
+end
+local function moveFileTimes(source, destination)
+  source, destination = pathKey(source), pathKey(destination)
+  local moved = {}
+  for name, value in pairs(fileTimes) do
+    if name == source or name:sub(1, #source + 1) == source .. "/" then
+      moved[destination .. name:sub(#source + 1)] = value
+      fileTimes[name] = nil
+    end
+  end
+  for name, value in pairs(moved) do fileTimes[name] = value end
+  if next(moved) then saveFileTimes() end
+end
+local function formatFileTime(value)
+  if type(value) ~= "number" then return "unknown" end
+  local ok, result = pcall(os.date, "%Y-%m-%d %H:%M:%S", math.floor(value / 1000))
+  return ok and result or tostring(value)
+end
+local normalizedLinks = {}
+for name, target in pairs(links) do
+  if type(name) == "string" and type(target) == "string" then
+    normalizedLinks[pathKey(name)] = pathKey(target)
+  end
+end
+links = normalizedLinks
+local function resolveLinkPath(path)
+  local resolved = pathKey(path)
+  for _ = 1, 16 do
+    local match, target
+    for name, value in pairs(links) do
+      if (resolved == name or resolved:sub(1, #name + 1) == name .. "/")
+        and (not match or #name > #match) then
+        match, target = name, value
+      end
+    end
+    if not match then return resolved end
+    resolved = pathKey(target .. resolved:sub(#match + 1))
+  end
+  return nil
+end
+local function rawShellPath(path)
+  return pathKey(nativeShellResolve(path))
+end
+shell.resolve = function(path)
+  return resolveLinkPath(nativeShellResolve(path))
+end
+local nativeFsMakeDir, nativeFsDelete = fs.makeDir, fs.delete
+local nativeFsMove, nativeFsCopy = fs.move, fs.copy
+fs.open = function(path, mode)
+  local existed = fs.exists(path)
+  local handle, err = nativeFsOpen(path, mode)
+  if handle and type(mode) == "string" and (mode:find("w", 1, true) or mode:find("a", 1, true)) then
+    markFileTime(path, existed)
+  end
+  return handle, err
+end
+fs.makeDir = function(path)
+  local existed = fs.exists(path)
+  local result = table.pack(nativeFsMakeDir(path))
+  if not existed and fs.exists(path) then markFileTime(path, false) end
+  return table.unpack(result, 1, result.n)
+end
+fs.delete = function(path)
+  local key = pathKey(path)
+  local result = table.pack(nativeFsDelete(path))
+  clearFileTimes(key)
+  local changed = false
+  for name in pairs(links) do
+    if name == key or name:sub(1, #key + 1) == key .. "/" then
+      links[name] = nil
+      changed = true
+    end
+  end
+  if changed then saveLinks() end
+  return table.unpack(result, 1, result.n)
+end
+fs.move = function(source, destination)
+  local from, to = pathKey(source), pathKey(destination)
+  local result = table.pack(nativeFsMove(source, destination))
+  moveFileTimes(from, to)
+  local moved, changed = {}, false
+  for name, target in pairs(links) do
+    if name == from or name:sub(1, #from + 1) == from .. "/" then
+      moved[to .. name:sub(#from + 1)] = target
+      links[name] = nil
+      changed = true
+    elseif target == from or target:sub(1, #from + 1) == from .. "/" then
+      links[name] = to .. target:sub(#from + 1)
+      changed = true
+    end
+  end
+  for name, target in pairs(moved) do links[name] = target end
+  if changed then saveLinks() end
+  return table.unpack(result, 1, result.n)
+end
+fs.copy = function(source, destination)
+  local existed = fs.exists(destination)
+  local result = table.pack(nativeFsCopy(source, destination))
+  if fs.exists(destination) then markFileTime(destination, existed) end
+  return table.unpack(result, 1, result.n)
+end
+local function makeLinkedFS()
+  local wrapped = {}
+  for name, value in pairs(fs) do wrapped[name] = value end
+  local function resolvePath(path)
+    local result = resolveLinkPath(path)
+    return result or pathKey(path)
+  end
+  for _, name in ipairs({ "open", "exists", "isDir", "getSize", "getFreeSpace",
+    "getDrive", "getCapacity", "isReadOnly", "isDriveRoot", "list", "makeDir", "delete" }) do
+    local native = fs[name]
+    if type(native) == "function" then
+      wrapped[name] = function(path, ...)
+        return native(resolvePath(path), ...)
+      end
+    end
+  end
+  wrapped.move = function(source, destination)
+    return fs.move(resolvePath(source), resolvePath(destination))
+  end
+  wrapped.copy = function(source, destination)
+    return fs.copy(resolvePath(source), resolvePath(destination))
+  end
+  return wrapped
+end
 
 local storedConfig = readFile(CONFIG_PATH)
 local config = unserialise(storedConfig, defaults)
@@ -377,8 +551,8 @@ command("help", "Show the command help", function(args)
   print("")
 
   local groups = {
-    { "Navigation and files", { "pwd", "cd", "ls", "find", "tree", "stat", "du", "mkdir", "rmdir", "touch", "mktemp", "file", "hexdump", "cp", "mv", "rm" } },
-    { "Text processing", { "cat", "less", "paste", "links", "head", "tail", "grep", "wc", "sort", "uniq", "cut", "diff", "echo", "printf" } },
+    { "Navigation and files", { "pwd", "cd", "ls", "find", "tree", "stat", "du", "mkdir", "rmdir", "touch", "mktemp", "file", "hexdump", "strings", "ln", "unlink", "cp", "mv", "rm" } },
+    { "Text processing", { "cat", "less", "paste", "links", "head", "tail", "grep", "wc", "sort", "uniq", "cut", "diff", "comm", "bc", "echo", "printf" } },
     { "Shell and configuration", { "help", "man", "history", "alias", "unalias", "export", "unset", "env", "clip", "which", "config", "bg", "fg" } },
     { "System", { "whoami", "version", "sysinfo", "label", "uptime", "date", "sleep", "dk", "ps", "kill", "test", "[", "true", "false", "selftest" } },
     { "Development", { "edit", "nano", "lua", "seq", "ta", "cls"} }
@@ -408,10 +582,19 @@ command("cls", "Clear the terminal", clearTerminal)
 command("pwd", "Print the current directory", function() print("/" .. shell.dir()) end)
 command("cd", "Change directory", function(args)
   local target = args[2] or "/"
+  local switching = target == "-"
+  if switching then
+    target = previousDirectory
+    if target == "" then target = "/" end
+  end
   local resolved = shell.resolve(target)
-  if not resolved then out(colors and colors.red or 1, "Directory not found: " .. target); return end
+  if not resolved then out(colors and colors.red or 1, "Directory not found: " .. target); return 1 end
+  local old = shell.dir()
   local ok, err = pcall(shell.setDir, resolved)
-  if not ok then out(colors and colors.red or 1, err) end
+  if not ok then out(colors and colors.red or 1, err); return 1 end
+  previousDirectory = old
+  if switching then print("/" .. shell.dir()) end
+  return 0
 end)
 command("ls", "List files and directories", function(args)
 
@@ -469,7 +652,7 @@ command("export", "Export shell variables to child programs", function(args)
         pending[key] = tostring(shellVariables[key])
       elseif config.env[key] ~= nil then
         pending[key] = config.env[key]
-      elseif key == "PATH" or key == "PWD" or key == "HOME"
+      elseif key == "PATH" or key == "PWD" or key == "OLDPWD" or key == "HOME"
         or key == "USER" or key == "HOSTNAME" then
         pending[key] = getShellVariable(key)
       else
@@ -1190,6 +1373,13 @@ command("mkdir", "Create a directory", function(args)
 end)
 command("rm", "Remove a file or directory", function(args)
   if not args[2] then usage("rm <path>"); return end
+  local rawPath = rawShellPath(args[2])
+  if links[rawPath] then
+    links[rawPath] = nil
+    saveLinks()
+    if fs.exists(rawPath) then fs.delete(rawPath) end
+    return 0
+  end
   local path = shell.resolve(args[2]) or fs.combine(shell.dir(), args[2])
   if path == "/" or path == APP_DIR or path == "/usr" or path == "/etc" or path == "/var" or path == "/boot" or path == "/startup.lua" then
     out(colors and colors.red or 1, "Refusing to remove a protected path."); return
@@ -1357,6 +1547,51 @@ command("mv", "Move a file or directory", function(args)
   if not fs.exists(src) then out(colors and colors.red or 1, "Source not found."); return end
   fs.move(src, shell.resolve(args[3]))
 end)
+
+command("ln", "Create a shell symbolic link", function(args)
+  local index = args[2] == "-s" and 3 or 2
+  if not args[index + 1] then usage("ln [-s] <target> <link>"); return 2 end
+  local target, link = rawShellPath(args[index]), rawShellPath(args[index + 1])
+  if links[link] or fs.exists(link) then
+    out(colors.red, "ln: destination already exists")
+    return 1
+  end
+  local parent = fs.getDir(link)
+  if parent ~= "" and (not fs.exists(parent) or not fs.isDir(parent)) then
+    out(colors.red, "ln: parent directory does not exist")
+    return 1
+  end
+  local resolvedTarget = resolveLinkPath(target)
+  if not resolvedTarget then out(colors.red, "ln: link cycle"); return 1 end
+  if fs.exists(resolvedTarget) and fs.isDir(resolvedTarget) then
+    fs.makeDir(link)
+  else
+    local handle, err = fs.open(link, "w")
+    if not handle then out(colors.red, "ln: " .. tostring(err)); return 1 end
+    handle.close()
+  end
+  links[link] = resolvedTarget
+  saveLinks()
+  return 0
+end)
+
+command("unlink", "Remove a symbolic link", function(args)
+  if not args[2] then usage("unlink <link>..."); return 2 end
+  local failed = false
+  for i = 2, #args do
+    local path = rawShellPath(args[i])
+    if not links[path] then
+      out(colors.red, "unlink: not a symbolic link: " .. args[i])
+      failed = true
+    else
+      links[path] = nil
+      saveLinks()
+      if fs.exists(path) then fs.delete(path) end
+    end
+  end
+  return failed and 1 or 0
+end)
+
 command("cat", "Print a text file", function(args)
   if not args[2] then usage("cat <file>"); return 2 end
   local failed = false
@@ -1507,6 +1742,56 @@ command("less", "View a text file page by page", function(args)
       end
     end
   end
+end)
+
+
+command("strings", "Print printable strings from a file", function(args)
+  local minimum, path, i = 4, nil, 2
+  while i <= #args do
+    if args[i] == "-n" or args[i] == "--bytes" then
+      minimum = tonumber(args[i + 1])
+      if not minimum or minimum < 1 or minimum ~= math.floor(minimum) then
+        usage("strings [-n length] <file>")
+        return 2
+      end
+      i = i + 1
+    elseif args[i]:sub(1, 1) == "-" then
+      usage("strings [-n length] <file>")
+      return 2
+    else
+      path = args[i]
+    end
+    i = i + 1
+  end
+  if not path then usage("strings [-n length] <file>"); return 2 end
+  local resolved = shell.resolve(path)
+  if not resolved or not fs.exists(resolved) or fs.isDir(resolved) then
+    out(colors.red, "strings: cannot read " .. path)
+    return 1
+  end
+  local handle, err = fs.open(resolved, "rb")
+  if not handle then out(colors.red, "strings: " .. tostring(err)); return 1 end
+  local chars, length = {}, 0
+  local function flush()
+    if length >= minimum then print(table.concat(chars)) end
+    chars, length = {}, 0
+  end
+  while true do
+    local chunk = handle.read(4096)
+    if not chunk or chunk == "" then break end
+    for j = 1, #chunk do
+      local byte = chunk:byte(j)
+      if (byte >= 32 and byte <= 126) or byte == 9 then
+        chars[#chars + 1] = string.char(byte)
+        length = length + 1
+      else
+        flush()
+      end
+    end
+  end
+  handle.close()
+  flush()
+  return 0
 end)
 
 command("file", "Identify file types", function(args)
@@ -1905,7 +2190,7 @@ end
 command("lua", "Start the Lua REPL", function()
   local env = setmetatable({
     shell = shell,
-    fs = fs,
+    fs = makeLinkedFS(),
     term = term,
     peripheral = peripheral,
     _ = nil
@@ -1987,13 +2272,15 @@ command("lua", "Start the Lua REPL", function()
       if line ~= "" then
         source = source == "" and line or (source .. "\n" .. line)
         local chunk, isExpression, err, incomplete = compile(source)
+        if not (not chunk and incomplete) then
+          luaHistory[#luaHistory + 1] = source
+          saveLuaHistory()
+        end
         if not chunk and incomplete then
         elseif not chunk then
           out(colors.red, tostring(err))
           source = ""
         else
-          luaHistory[#luaHistory + 1] = source
-          saveLuaHistory()
           local result = table.pack(xpcall(chunk, function(message)
             return debug and debug.traceback and debug.traceback(tostring(message), 2) or tostring(message)
           end))
@@ -2151,13 +2438,15 @@ end)
 command("touch", "Create a file or update its timestamp", function(args)
   local path = requirePath(args, "touch <file>")
   if not path then return end
-  if fs.exists(path) then
-    if fs.isDir(path) then out(colors.red, "Is a directory."); return end
-  else
+  if fs.exists(path) and fs.isDir(path) then out(colors.red, "Is a directory."); return 1 end
+  local existed = fs.exists(path)
+  if not existed then
     local h, err = fs.open(path, "w")
-    if not h then out(colors.red, err or "Unable to create file."); return end
+    if not h then out(colors.red, err or "Unable to create file."); return 1 end
     h.close()
   end
+  markFileTime(path, existed)
+  return 0
 end)
 
 command("head", "Show the first lines of a file", function(args)
@@ -2435,6 +2724,11 @@ command("stat", "Show detailed file or directory information", function(args)
     print("  Files: " .. files)
     print("  Directories: " .. directories)
   end
+  local rawPath = rawShellPath(args[2])
+  local timeInfo = links[rawPath] and fileTimes[rawPath] or fileTimes[pathKey(path)]
+  print("  Created: " .. formatFileTime(timeInfo and timeInfo.created))
+  print("  Modified: " .. formatFileTime(timeInfo and timeInfo.modified))
+  if links[rawPath] then print("  Link: " .. links[rawPath]) end
   print("  Read-only: " .. tostring(fs.isReadOnly(path)))
   print("  Drive: " .. tostring(fs.getDrive(path)))
 end)
@@ -2533,6 +2827,58 @@ command("diff", "Compare two text files", function(args)
   if changes == 0 then print("Files are identical.") end
 end)
 
+
+command("comm", "Compare two sorted files", function(args)
+  local suppress = { [1] = false, [2] = false, [3] = false }
+  local files = {}
+  for i = 2, #args do
+    local value = args[i]
+    if value:match("^%-[123]+$") then
+      for digit in value:sub(2):gmatch(".") do suppress[tonumber(digit)] = true end
+    elseif value == "--" then
+      for j = i + 1, #args do files[#files + 1] = args[j] end
+      break
+    elseif value:sub(1, 1) == "-" then
+      usage("comm [-123] <file1> <file2>")
+      return 2
+    else
+      files[#files + 1] = value
+    end
+  end
+  if #files ~= 2 then usage("comm [-123] <file1> <file2>"); return 2 end
+  local left, right = readLines(files[1]), readLines(files[2])
+  if not left or not right then out(colors.red, "comm: unable to read input"); return 1 end
+  table.sort(left)
+  table.sort(right)
+  local i, j = 1, 1
+  local function emit(column, value)
+    if suppress[column] then return end
+    local prefix = ""
+    if column >= 2 and not suppress[1] then prefix = prefix .. "\t" end
+    if column == 3 and not suppress[2] then prefix = prefix .. "\t" end
+    print(prefix .. value)
+  end
+  while i <= #left or j <= #right do
+    if i > #left then
+      emit(2, right[j])
+      j = j + 1
+    elseif j > #right then
+      emit(1, left[i])
+      i = i + 1
+    elseif left[i] < right[j] then
+      emit(1, left[i])
+      i = i + 1
+    elseif left[i] > right[j] then
+      emit(2, right[j])
+      j = j + 1
+    else
+      emit(3, left[i])
+      i, j = i + 1, j + 1
+    end
+  end
+  return 0
+end)
+
 command("printf", "Print formatted text", function(args)
   local format = args[2] or ""
   local values = {}
@@ -2626,7 +2972,7 @@ complete = function(text)
     for name in pairs(config.env) do addVariable(name) end
     for name in pairs(shellVariables) do addVariable(name) end
     for name in pairs(commandEnv) do addVariable(name) end
-    for _, name in ipairs({ "PATH", "PWD", "HOME", "USER", "HOSTNAME" }) do addVariable(name) end
+    for _, name in ipairs({ "PATH", "PWD", "OLDPWD", "oldpwd", "HOME", "USER", "HOSTNAME" }) do addVariable(name) end
   elseif argIndex <= 1 then
     addKeys(commands)
     addKeys(config.aliases)
@@ -2686,7 +3032,8 @@ complete = function(text)
         or commandName == "wc" or commandName == "sort" or commandName == "uniq"
         or commandName == "stat" or commandName == "tree"
         or commandName == "rmdir" or commandName == "diff" or commandName == "cut"
-        or commandName == "grep") and argIndex >= 2) then
+        or commandName == "grep" or commandName == "strings" or commandName == "comm"
+        or commandName == "unlink") and argIndex >= 2) then
     addPaths(false)
   elseif commandName == "find" and argIndex == 2 then
     addPaths(true)
@@ -2724,6 +3071,9 @@ complete = function(text)
     if multishell and multishell.getTabs then
       for _, tab in ipairs(multishell.getTabs()) do add(tostring(tab)) end
     end
+  elseif commandName == "ln" then
+    if argIndex == 2 then add("-s"); addPaths(false)
+    else addPaths(false) end
   elseif commandName == "config" and argIndex == 2 then
     add("show")
     add("reset")
@@ -2772,6 +3122,7 @@ local function childEnvironment(display, parent, programPath, programArgs)
   env.USER = env.USER or config.user
   env.HOSTNAME = env.HOSTNAME or getComputerName()
   env.shell = shell
+  env.fs = makeLinkedFS()
   env.multishell = multishell
   env.arg = { [0] = programPath }
   for i, value in ipairs(programArgs or {}) do env.arg[i] = value end
@@ -2779,9 +3130,19 @@ local function childEnvironment(display, parent, programPath, programArgs)
   local childOs = {}
   for key, value in pairs(os) do childOs[key] = value end
 
+  local ctrlDown = false
   local function pullEventRaw(filter)
     while true do
       local event = table.pack(nativePullEventRaw())
+      if event[1] == "key" then
+        if event[2] == keys.leftCtrl or event[2] == keys.rightCtrl then
+          ctrlDown = true
+        elseif event[2] == keys.z and ctrlDown then
+          error(processStopSignal, 0)
+        end
+      elseif event[1] == "key_up" and (event[2] == keys.leftCtrl or event[2] == keys.rightCtrl) then
+        ctrlDown = false
+      end
       if event[1] == "term_resize" and display and display.reposition then
         local width, height = parent.getSize()
         pcall(display.reposition, 1, 1, width, height)
@@ -2797,6 +3158,13 @@ local function childEnvironment(display, parent, programPath, programArgs)
     local event = table.pack(pullEventRaw(filter))
     if event[1] == "terminate" then error("Terminated", 2) end
     return table.unpack(event, 1, event.n)
+  end
+  childOs.sleep = function(seconds)
+    local timer = childOs.startTimer(seconds)
+    while true do
+      local event, id = childOs.pullEvent("timer")
+      if id == timer then return end
+    end
   end
   env.os = childOs
 
@@ -2892,6 +3260,7 @@ runExtProgram = function(path, args)
       status = 1
     end
   end, function(message)
+    if message == processStopSignal then return processStopSignal end
     return debug and debug.traceback and debug.traceback(tostring(message), 2) or tostring(message)
   end)
 
@@ -2902,6 +3271,10 @@ runExtProgram = function(path, args)
   if display and display.setVisible then pcall(display.setVisible, false) end
 
   if not ok then
+    if err == processStopSignal then
+      out(colors.yellow, "Process stopped by Ctrl+Z.")
+      return 148
+    end
     out(colors.red, tostring(err))
     return 1
   end
@@ -2921,6 +3294,7 @@ getShellVariable = function(name)
   if value ~= nil then return tostring(value) end
 
   if name == "PWD" then return shell.dir() end
+  if name == "OLDPWD" or name == "oldpwd" then return previousDirectory end
   if name == "HOME" then return "/" end
   if name == "USER" then return tostring(config.user) end
   if name == "PATH" then return shell.path() end
@@ -2960,6 +3334,19 @@ local function evaluateArithmetic(expression)
   end
   return tostring(value)
 end
+
+
+command("bc", "Evaluate an arithmetic expression", function(args)
+  if not args[2] then usage("bc <expression>"); return 2 end
+  local expression = table.concat(args, " ", 2)
+  local ok, result = pcall(evaluateArithmetic, expression)
+  if not ok then
+    out(colors.red, "bc: " .. tostring(result))
+    return 1
+  end
+  print(result)
+  return 0
+end)
 
 local parseShell
 local executeNodes
@@ -3886,6 +4273,7 @@ captureCommand = function(source)
   local oldPath = shell.path()
   local oldDir = shell.dir()
   local oldSubshellDepth = subshellDepth
+  local oldPreviousDirectory = previousDirectory
   local buffer = {}
 
   outputCapture = buffer
@@ -3909,6 +4297,7 @@ captureCommand = function(source)
   shellFunctions = oldFunctions
   config = oldConfig
   subshellDepth = oldSubshellDepth
+  previousDirectory = oldPreviousDirectory
   lastStatus = oldStatus
   exitRequested = oldExit
   pcall(shell.setPath, oldPath)
@@ -3933,6 +4322,7 @@ local function runShellScript(source, args, scriptPath)
   local oldPath = shell.path()
   local oldDir = shell.dir()
   local oldSubshellDepth = subshellDepth
+  local oldPreviousDirectory = previousDirectory
 
   shellVariables = copyTable(oldVariables)
   shellFunctions = copyTable(oldFunctions)
@@ -3951,6 +4341,7 @@ local function runShellScript(source, args, scriptPath)
   lastStatus = oldStatus
   exitRequested = oldExit
   subshellDepth = oldSubshellDepth
+  previousDirectory = oldPreviousDirectory
   pcall(shell.setPath, oldPath)
   pcall(shell.setDir, oldDir)
 
