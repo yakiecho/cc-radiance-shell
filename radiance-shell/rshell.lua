@@ -1764,52 +1764,81 @@ command("less", "View a text file page by page", function(args)
 end)
 
 
-command("strings", "Print printable strings from a file", function(args)
-  local minimum, path, i = 4, nil, 2
+command("strings", "Find quoted strings and comments in a file", function(args)
+  local minimum, path, comments = 4, nil, false
+  local i = 2
+
   while i <= #args do
     if args[i] == "-n" or args[i] == "--bytes" then
       minimum = tonumber(args[i + 1])
       if not minimum or minimum < 1 or minimum ~= math.floor(minimum) then
-        usage("strings [-n length] <file>")
+        usage("strings [-n length] [--comments] <file>")
         return 2
       end
       i = i + 1
-    elseif args[i]:sub(1, 1) == "-" then
-      usage("strings [-n length] <file>")
+    elseif args[i] == "--comments" then
+      comments = true
+    elseif args[i]:sub(1, 1) == "-" or path then
+      usage("strings [-n length] [--comments] <file>")
       return 2
     else
       path = args[i]
     end
     i = i + 1
   end
-  if not path then usage("strings [-n length] <file>"); return 2 end
+
+  if not path then
+    usage("strings [-n length] [--comments] <file>")
+    return 2
+  end
+
   local resolved = shell.resolve(path)
   if not resolved or not fs.exists(resolved) or fs.isDir(resolved) then
     out(colors.red, "strings: cannot read " .. path)
     return 1
   end
-  local handle, err = fs.open(resolved, "rb")
-  if not handle then out(colors.red, "strings: " .. tostring(err)); return 1 end
-  local chars, length = {}, 0
-  local function flush()
-    if length >= minimum then print(table.concat(chars)) end
-    chars, length = {}, 0
+
+  local handle = fs.open(resolved, "r")
+  if not handle then
+    out(colors.red, "strings: cannot open " .. path)
+    return 1
   end
-  while true do
-    local chunk = handle.read(4096)
-    if not chunk or chunk == "" then break end
-    for j = 1, #chunk do
-      local byte = chunk:byte(j)
-      if (byte >= 32 and byte <= 126) or byte == 9 then
-        chars[#chars + 1] = string.char(byte)
-        length = length + 1
-      else
-        flush()
-      end
+
+  local lineNumber = 0
+  local found = 0
+
+  local function emit(kind, value)
+    if #value >= minimum then
+      print(string.format("[%d] %s: %s", lineNumber, kind, value))
+      found = found + 1
     end
   end
+
+  while true do
+    local line = handle.readLine()
+    if not line then break end
+
+    lineNumber = lineNumber + 1
+
+    local commentStart = line:find("%-%-")
+    local code = commentStart and line:sub(1, commentStart - 1) or line
+
+    for value in code:gmatch('"(.-)"') do
+      emit("string", '"' .. value .. '"')
+    end
+
+    for value in code:gmatch("'(.-)'") do
+      emit("string", "'" .. value .. "'")
+    end
+
+    if comments and commentStart then
+      emit("comment", line:sub(commentStart + 2))
+    end
+  end
+
   handle.close()
-  flush()
+
+  print("Found: " .. found)
   return 0
 end)
 

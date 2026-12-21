@@ -29,6 +29,8 @@ local RADIANCE_SHELL_RESTORE_POINT = true
 local APP_FILES = { "init.lua", "rshell.lua" }
 local LEGACY_FILES = { "install.lua", "tests" }
 
+shell.run("set shell.allow_disk-startup false")
+
 local function ensure(path)
   if path == "" or path == "/" or fs.exists(path) then return end
   ensure(fs.getDir(path))
