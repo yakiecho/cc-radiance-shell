@@ -1266,20 +1266,86 @@ command("mkdir", "Create a directory", function(args)
   end
   return 0
 end)
-command("rm", "Remove a file or directory", function(args)
-  if not args[2] then usage("rm <path>"); return end
-  local rawPath = rawShellPath(args[2])
-  if links[rawPath] then
-    links[rawPath] = nil
-    saveLinks()
-    if fs.exists(rawPath) then fs.delete(rawPath) end
-    return 0
+command("rm", "Remove files; use -r for directories and -f to ignore missing paths", function(args)
+  local recursive, force, verbose = false, false, false
+  local paths, parseOptions = {}, true
+
+  for index = 2, #args do
+    local value = args[index]
+    if parseOptions and value == "--" then
+      parseOptions = false
+    elseif parseOptions and value:sub(1, 1) == "-" and value ~= "-" then
+      if value == "--recursive" then
+        recursive = true
+      elseif value == "--force" then
+        force = true
+      elseif value == "--verbose" then
+        verbose = true
+      elseif value:sub(1, 2) == "--" then
+        usage("rm [-r] [-f] [-v] [--] <path>...")
+        return 2
+      else
+        for flag in value:sub(2):gmatch(".") do
+          if flag == "r" then recursive = true
+          elseif flag == "f" then force = true
+          elseif flag == "v" then verbose = true
+          else
+            usage("rm [-r] [-f] [-v] [--] <path>...")
+            return 2
+          end
+        end
+      end
+    else
+      paths[#paths + 1] = value
+    end
   end
-  local path = shell.resolve(args[2]) or fs.combine(shell.dir(), args[2])
-  if path == "/" or path == APP_DIR or path == "/usr" or path == "/etc" or path == "/var" or path == "/boot" or path == "/startup.lua" then
-    out(colors and colors.red or 1, "Refusing to remove a protected path."); return
+
+  if #paths == 0 then
+    usage("rm [-r] [-f] [-v] [--] <path>...")
+    return 2
   end
-  if fs.exists(path) then fs.delete(path) else out(colors and colors.red or 1, "Path not found.") end
+
+  local failed = false
+  for _, name in ipairs(paths) do
+    local rawPath = rawShellPath(name)
+    local path = shell.resolve(name) or rawPath
+
+    if path == "/" or path == "/usr" or path == "/etc" or path == "/var"
+      or path == "/boot" or path == "/startup.lua" or pathWithin(path, APP_DIR) then
+      out(colors and colors.red or 1, "rm: refusing to remove protected path: " .. path)
+      failed = true
+    elseif links[rawPath] then
+      links[rawPath] = nil
+      if fs.exists(rawPath) then
+        local ok, err = pcall(fs.delete, rawPath)
+        if not ok then
+          out(colors.red, "rm: " .. tostring(err))
+          failed = true
+        elseif verbose then
+          print("removed '" .. name .. "'")
+        end
+      end
+      saveLinks()
+    elseif not fs.exists(path) then
+      if not force then
+        out(colors.red, "rm: cannot remove '" .. name .. "': path not found")
+        failed = true
+      end
+    elseif fs.isDir(path) and not recursive then
+      out(colors.red, "rm: cannot remove '" .. name .. "': is a directory (use -r)")
+      failed = true
+    else
+      local ok, err = pcall(fs.delete, path)
+      if not ok then
+        out(colors.red, "rm: cannot remove '" .. name .. "': " .. tostring(err))
+        failed = true
+      elseif verbose then
+        print("removed '" .. name .. "'")
+      end
+    end
+  end
+
+  return failed and 1 or 0
 end)
 command("clip", "Show, set, clear or log the internal clipboard", function(args)
   if args[2] == "log" then
