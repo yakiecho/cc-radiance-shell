@@ -1599,23 +1599,23 @@ command("mv", "Move files and directories", function(args)
           out(colors.red, "mv: destination already exists: " .. target)
           failed = true
         else
+          local canMove = true
           if fs.exists(target) then
             local deleteOk, deleteError = pcall(fs.delete, target)
             if not deleteOk then
               out(colors.red, "mv: cannot replace " .. target .. ": " .. tostring(deleteError))
               failed = true
+              canMove = false
             end
           end
 
-          if not failed or not multiple then
-            if not fs.exists(target) then
-              local moveOk, moveError = pcall(fs.move, sourcePath, target)
-              if not moveOk then
-                out(colors.red, "mv: cannot move " .. sourceArg .. ": " .. tostring(moveError))
-                failed = true
-              elseif verbose then
-                print(sourceArg .. " -> " .. target)
-              end
+          if canMove then
+            local moveOk, moveError = pcall(fs.move, sourcePath, target)
+            if not moveOk then
+              out(colors.red, "mv: cannot move " .. sourceArg .. ": " .. tostring(moveError))
+              failed = true
+            elseif verbose then
+              print(sourceArg .. " -> " .. target)
             end
           end
         end
@@ -5444,12 +5444,12 @@ local function createSelfTestApi()
   }
 
   api.invoke = function(name, ...)
-    local entry = commands[name]
-    if not entry then error("Unknown built-in command: " .. tostring(name), 2) end
-    local args = { name, ... }
-    local result = entry.run(args)
-    if type(result) == "number" then return result end
-    return result == false and 1 or 0
+    local words = { name }
+    for index = 1, select("#", ...) do
+      words[#words + 1] = select(index, ...)
+    end
+    local status = executeSimpleRaw({ words = words })
+    return tonumber(status) or 0
   end
 
   api.runLine = function(line)

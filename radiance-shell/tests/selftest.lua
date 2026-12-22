@@ -247,10 +247,10 @@ return function(options)
       fs.makeDir(path("multi-move"))
       writeFixture("multi-one.txt", "one")
       writeFixture("multi-two.txt", "two")
-      verify(invoke("mv", "--", "multi-one.txt", "multi-two.txt", "multi-move") == 0,
-        "mv multiple sources failed")
+      verify(invoke("mv", "--", "missing-multi-source", "multi-one.txt", "multi-two.txt", "multi-move") == 1,
+        "mv did not report a missing source in a multi-source operation")
       verify(fs.exists(path("multi-move/multi-one.txt")) and fs.exists(path("multi-move/multi-two.txt")),
-        "mv multiple source files were not moved")
+        "mv stopped processing valid sources after an earlier source failed")
       verify(invoke("mv", "-r", "src", "src/inside") == 2,
         "mv accepted an unsupported option")
     end)
