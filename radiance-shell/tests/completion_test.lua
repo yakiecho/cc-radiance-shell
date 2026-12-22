@@ -25,7 +25,10 @@ local shell = {
   complete = function() return { "native", "other" } end
 }
 local commands = { echo = {}, ls = {}, cp = {}, cd = {}, ta = {}, dk = {}, help = {}, future_builtin = {} }
-local config = { env = { HOME = "/", PATH = "/bin" }, aliases = { la = "ls -a", man = "help" } }
+local config = {
+  env = { HOME = "/", PATH = "/bin" },
+  aliases = { la = "ls -a", man = "help", nano = "edit", l = "la", loop = "loop" }
+}
 local shellVariables = { SELFTEST_NAME = "test" }
 local commandEnv = {}
 local completion = module.new({
@@ -46,6 +49,16 @@ local commandsResult = joined("")
 check(commandsResult:find("echo", 1, true) ~= nil, "command completion omitted built-ins")
 check(joined("future_builtin "):find("file.txt", 1, true) ~= nil,
   "new built-in commands did not receive generic path completion")
+check(joined("la "):find("file.txt", 1, true) ~= nil,
+  "alias completion did not use the expanded ls command")
+check(joined("man "):find("dk", 1, true) ~= nil,
+  "alias completion did not use the expanded help command")
+check(joined("nano "):find("file.txt", 1, true) ~= nil,
+  "editor alias did not complete file paths")
+check(joined("l "):find("file.txt", 1, true) ~= nil,
+  "chained alias completion did not expand its target")
+check(joined("loop "):find("file.txt", 1, true) == nil,
+  "self-referencing alias did not stop safely")
 check(commandsResult:find("la", 1, true) ~= nil, "command completion omitted aliases")
 check(commandsResult:find("hello", 1, true) ~= nil, "command completion omitted executable programs")
 local ta = joined("ta ")

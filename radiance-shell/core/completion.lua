@@ -35,6 +35,33 @@ local function new(options)
     local argIndex = trailingSpace and (#tokens + 1) or #tokens
     local commandName = tokens[1]
 
+    if argIndex >= 2 and commandName and type(config.aliases) == "table" then
+      local expandedAliases = {}
+      for _ = 1, 8 do
+        local alias = config.aliases[commandName]
+        if type(alias) ~= "string" or alias == "" or expandedAliases[commandName] then break end
+        expandedAliases[commandName] = true
+
+        local aliasTokens = {}
+        for token in alias:gmatch("%S+") do
+          aliasTokens[#aliasTokens + 1] = token
+        end
+        if #aliasTokens == 0 then break end
+
+        local expanded = {}
+        for _, token in ipairs(aliasTokens) do
+          expanded[#expanded + 1] = token
+        end
+        for index = 2, #tokens do
+          expanded[#expanded + 1] = tokens[index]
+        end
+
+        tokens = expanded
+        commandName = tokens[1]
+      end
+      argIndex = trailingSpace and (#tokens + 1) or #tokens
+    end
+
     local function addSuffix(suffix)
       if type(suffix) ~= "string" or suffix == "" or seen[suffix] then return end
       seen[suffix] = true
