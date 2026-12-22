@@ -1291,6 +1291,15 @@ local function copyPath(source, destination, noClobber, verbose)
   end
 
   if backup then
+    local changedTargets = false
+    for linkName, targetPath in pairs(links) do
+      if pathWithin(targetPath, backup) then
+        links[linkName] = destination .. targetPath:sub(#backup + 1)
+        changedTargets = true
+      end
+    end
+    if changedTargets then saveLinks() end
+
     local removed, removeError = pcall(fs.delete, backup)
     if not removed then
       out(colors.yellow, "cp: copy completed, but temporary backup remains at "

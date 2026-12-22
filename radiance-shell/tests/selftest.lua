@@ -187,6 +187,17 @@ return function(options)
       verify(invoke("cp", "sample.txt", "sample-copy.txt") == 0, "cp overwrite failed")
       verify(readFixture("sample-copy.txt") == readFixture("sample.txt"), "cp did not overwrite")
 
+      writeFixture("copy-link-target.txt", "old link target")
+      verify(invoke("ln", "-s", "copy-link-target.txt", "copy-link") == 0,
+        "cp link-target setup failed")
+      verify(invoke("cp", "sample.txt", "copy-link-target.txt") == 0,
+        "cp could not replace a linked target")
+      verify(shell.resolve("copy-link") == path("copy-link-target.txt"),
+        "cp replacement changed the symbolic link target")
+      verify(readFixture("copy-link-target.txt") == readFixture("sample.txt"),
+        "cp replacement did not update target contents")
+      verify(invoke("unlink", "copy-link") == 0, "cp link-target cleanup failed")
+
       writeFixture("sample-copy.txt", "preserve on copy failure")
       local nativeCopy = api.fs.copy
       api.fs.copy = function() error("simulated copy failure") end
