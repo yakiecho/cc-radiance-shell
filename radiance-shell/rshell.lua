@@ -866,6 +866,10 @@ command("dk", "List/test storage devices", function(args)
     local nonce = math.floor((os.epoch and os.epoch("utc") or os.clock() * 1000))
       .. "-" .. os.getComputerID()
     local testFile = fs.combine(directory, ".radiance-dk-test-" .. nonce)
+    if isProtectedPath(testFile) then
+      out(colors.red, "Storage test: refusing to write in a protected path: " .. testFile)
+      return 1
+    end
     local suffix = 0
     while fs.exists(testFile) do
       suffix = suffix + 1
@@ -1216,6 +1220,21 @@ command("clip", "Show, set, clear or log the internal clipboard", function(args)
     return 2
   end
 end)
+local copySequence = 0
+local function uniqueCopyPath(destination, kind)
+  local directory = fs.getDir(destination)
+  if directory == "" then directory = "/" end
+  local name = fs.getName(destination)
+  for attempt = 1, 100 do
+    copySequence = copySequence + 1
+    local stamp = os.epoch and os.epoch("utc") or math.floor(os.clock() * 1000)
+    local candidate = fs.combine(directory,
+      "." .. name .. ".rshell-" .. tostring(stamp) .. "-" .. copySequence .. "-" .. kind)
+    if not fs.exists(candidate) then return candidate end
+  end
+  error("could not allocate a temporary copy path for " .. destination)
+end
+
 local function copyPath(source, destination, noClobber, verbose)
   if fs.isDir(source) then
     if fs.exists(destination) and not fs.isDir(destination) then
@@ -1231,15 +1250,53 @@ local function copyPath(source, destination, noClobber, verbose)
     return
   end
 
-  if fs.exists(destination) then
-    if fs.isDir(destination) then error("destination is a directory: " .. destination) end
-    if noClobber then
-      if verbose then print("Skipped existing file: " .. destination) end
-      return
-    end
-    fs.delete(destination)
+  if fs.exists(destination) and fs.isDir(destination) then
+    error("destination is a directory: " .. destination)
   end
-  fs.copy(source, destination)
+  if fs.exists(destination) and noClobber then
+    if verbose then print("Skipped existing file: " .. destination) end
+    return
+  end
+
+  local temporary = uniqueCopyPath(destination, "new")
+  local copied, copyError = pcall(fs.copy, source, temporary)
+  if not copied or not fs.exists(temporary) or fs.isDir(temporary) then
+    if fs.exists(temporary) then pcall(fs.delete, temporary) end
+    error("could not stage copy: " .. tostring(copyError or "temporary file was not created"))
+  end
+
+  local backup
+  if fs.exists(destination) then
+    backup = uniqueCopyPath(destination, "backup")
+    local moved, moveError = pcall(fs.move, destination, backup)
+    if not moved then
+      pcall(fs.delete, temporary)
+      error("could not preserve destination before replacement: " .. tostring(moveError))
+    end
+  end
+
+  local installed, installError = pcall(fs.move, temporary, destination)
+  if not installed then
+    local restoreError
+    if backup then
+      local restored, err = pcall(fs.move, backup, destination)
+      if not restored then restoreError = err end
+    end
+    pcall(fs.delete, temporary)
+    if restoreError then
+      error("copy failed and the original destination could not be restored: "
+        .. tostring(installError) .. "; restore: " .. tostring(restoreError))
+    end
+    error("could not install copied file: " .. tostring(installError))
+  end
+
+  if backup then
+    local removed, removeError = pcall(fs.delete, backup)
+    if not removed then
+      out(colors.yellow, "cp: copy completed, but temporary backup remains at "
+        .. backup .. ": " .. tostring(removeError))
+    end
+  end
   if verbose then print(source .. " -> " .. destination) end
 end
 
@@ -2297,7 +2354,7 @@ command("mktemp", "Create a unique temporary file or directory", function(args)
   if not resolved then out(colors.red, "mktemp: invalid template"); return 1 end
   local parent = fs.getDir(resolved)
   if parent == "" then parent = "/" end
-  if isProtectedPath(resolved) or isProtectedPath(parent) then
+  if isProtectedPath(resolved) then
     out(colors.red, "mktemp: refusing to create a temporary path in a protected location")
     return 1
   end

@@ -184,8 +184,35 @@ return function(options)
       verify(invoke("cp", "sample.txt", "sample-copy.txt") == 0, "file copy failed")
       verify(readFixture("sample-copy.txt") == readFixture("sample.txt"), "copied file contents differ")
       writeFixture("sample-copy.txt", "old")
-      invoke("cp", "sample.txt", "sample-copy.txt")
+      verify(invoke("cp", "sample.txt", "sample-copy.txt") == 0, "cp overwrite failed")
       verify(readFixture("sample-copy.txt") == readFixture("sample.txt"), "cp did not overwrite")
+
+      writeFixture("sample-copy.txt", "preserve on copy failure")
+      local nativeCopy = api.fs.copy
+      api.fs.copy = function() error("simulated copy failure") end
+      local failedCopy = invoke("cp", "sample.txt", "sample-copy.txt")
+      api.fs.copy = nativeCopy
+      verify(failedCopy == 1, "cp did not report a staging failure")
+      verify(readFixture("sample-copy.txt") == "preserve on copy failure",
+        "cp destroyed the existing file after a staging failure")
+
+      local nativeMove = api.fs.move
+      local failInstallOnce = true
+      api.fs.move = function(source, destination)
+        if destination == path("sample-copy.txt") and failInstallOnce then
+          failInstallOnce = false
+          error("simulated install failure")
+        end
+        return nativeMove(source, destination)
+      end
+      local failedInstall = invoke("cp", "sample.txt", "sample-copy.txt")
+      api.fs.move = nativeMove
+      verify(failedInstall == 1, "cp did not report an installation failure")
+      verify(readFixture("sample-copy.txt") == "preserve on copy failure",
+        "cp did not restore the old file after an installation failure")
+      for _, name in ipairs(fs.list(testRoot)) do
+        verify(not name:find(".rshell-", 1, true), "cp left a temporary or backup file behind")
+      end
     end)
 
     addTest("cp refuses directories without -r", "cp", function()
