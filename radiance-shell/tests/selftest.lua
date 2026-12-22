@@ -419,6 +419,18 @@ return function(options)
       verify(invoke("dk", "test", testRoot, "65537") == 2, "dk accepted an oversized test")
       verify(invoke("dk", "test", "missing-drive-path") == 1, "dk accepted a missing path")
       verify(invoke("dk", "unknown-action") == 2, "dk accepted an unknown subcommand")
+      verify(invoke("dk", "list", "extra") == 2, "dk list accepted an extra argument")
+      verify(invoke("dk", "info", "/", "extra") == 2, "dk info accepted an extra argument")
+      verify(invoke("dk", "test", ".", "96", "extra") == 2,
+        "dk test accepted an extra argument")
+      verify(invoke("dk", "format", testRoot, "--yes", "extra") == 2,
+        "dk format accepted an extra argument")
+      verify(invoke("dk", "media", "not-a-side") == 2,
+        "dk media accepted an invalid side")
+      verify(invoke("dk", "eject", "not-a-side") == 2,
+        "dk eject accepted an invalid side")
+      verify(invoke("dk", "label", "not-a-side") == 2,
+        "dk label accepted an invalid side")
     end)
 
     addTest("dk format requires confirmation and protects system mounts", "dk", function()

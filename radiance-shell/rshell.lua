@@ -824,7 +824,16 @@ command("ta", "Pack/extract TinyArc archives", runTinyArc)
 
 command("dk", "List/test storage devices", function(args)
   local action = args[2] or "list"
+  local function validDiskSide(side)
+    if type(side) ~= "string" then return false end
+    for _, candidate in ipairs(diskSides()) do
+      if candidate == side then return true end
+    end
+    return false
+  end
+
   if action == "list" then
+    if args[3] then usage("dk list"); return 2 end
     local roots = storageRoots()
     if #roots == 0 then print("Mounted storage devices not found."); return 0 end
     for _, path in ipairs(roots) do
@@ -848,11 +857,13 @@ command("dk", "List/test storage devices", function(args)
     end
     return 0
   elseif action == "info" or action == "space" then
+    if args[4] then usage("dk " .. action .. " [path]"); return 2 end
     local path = shell.resolve(args[3] or shell.dir())
     if path == "" then path = "/" end
     if not path then out(colors.red, "Invalid storage path."); return 1 end
     return storageInfo(path) and 0 or 1
   elseif action == "test" then
+    if args[5] then usage("dk test [path] [bytes: 1..65536]"); return 2 end
     local path = shell.resolve(args[3] or "/")
     if path == "" then path = "/" end
     if not path then out(colors.red, "Invalid storage path."); return 1 end
@@ -1028,11 +1039,15 @@ command("dk", "List/test storage devices", function(args)
     print("CC:Tweaked exposes no low-level format API; the mount was emptied, not re-created.")
     return 0
   elseif action == "media" then
+    local requestedSide = args[3]
+    if args[4] or (requestedSide and not validDiskSide(requestedSide)) then
+      usage("dk media [side]")
+      return 2
+    end
     if not disk or type(disk.isPresent) ~= "function" then
       out(colors.red, "Disk drive API is unavailable.")
       return 1
     end
-    local requestedSide = args[3]
     local found = false
     for _, side in ipairs(diskSides()) do
       if not requestedSide or requestedSide == side then
@@ -1055,7 +1070,7 @@ command("dk", "List/test storage devices", function(args)
     return 0
   elseif action == "eject" then
     local side = args[3]
-    if not side then usage("dk eject <side>"); return 2 end
+    if not side or args[4] or not validDiskSide(side) then usage("dk eject <side>"); return 2 end
     if not disk or type(disk.eject) ~= "function" then
       out(colors.red, "Disk drive API is unavailable.")
       return 1
@@ -1066,7 +1081,7 @@ command("dk", "List/test storage devices", function(args)
     return 0
   elseif action == "label" then
     local side = args[3]
-    if not side then usage("dk label <side> [label]"); return 2 end
+    if not side or not validDiskSide(side) then usage("dk label <side> [label]"); return 2 end
     if not disk then out(colors.red, "Disk drive API is unavailable."); return 1 end
     if args[4] then
       if type(disk.setLabel) ~= "function" then
