@@ -45,4 +45,33 @@ local badSyntax, syntaxError, syntaxIncomplete = parser.parse("echo hi > one > t
 check(badSyntax == nil and syntaxError ~= nil and syntaxIncomplete == false,
   "duplicate redirection should be rejected as syntax error")
 
+local invalidType, invalidTypeError, invalidTypeIncomplete = parser.parse({})
+check(invalidType == nil and invalidTypeError == "source must be a string"
+  and invalidTypeIncomplete == false, "non-string parser input was not rejected")
+
+local hugeSource, hugeError, hugeIncomplete = parser.parse(
+  string.rep("x", parser.limits.maxSourceLength + 1)
+)
+check(hugeSource == nil and hugeError:find("256 KiB", 1, true)
+  and hugeIncomplete == false, "source length limit was not enforced")
+
+local manyTokens, manyTokenError, manyTokenIncomplete = parser.parse(
+  string.rep("x ", math.floor(parser.limits.maxTokens / 2) + 1)
+    .. string.rep("y ", math.floor(parser.limits.maxTokens / 2) + 1)
+)
+check(manyTokens == nil and manyTokenError:find("token count", 1, true)
+  and manyTokenIncomplete == false, "token count limit was not enforced")
+
+local nestedSubstitution = "echo " .. string.rep("$(", parser.limits.maxNesting + 1)
+  .. "x" .. string.rep(")", parser.limits.maxNesting + 1)
+local substitutionAst, substitutionError, substitutionIncomplete = parser.parse(nestedSubstitution)
+check(substitutionAst == nil and substitutionError:find("nesting", 1, true)
+  and substitutionIncomplete == false, "command substitution nesting limit was not enforced")
+
+local nestedBlocks = string.rep("{ ", parser.limits.maxNesting + 1)
+  .. "true" .. string.rep(" }", parser.limits.maxNesting + 1)
+local blockAst, blockError, blockIncomplete = parser.parse(nestedBlocks)
+check(blockAst == nil and blockError:find("nesting", 1, true)
+  and blockIncomplete == false, "shell block nesting limit was not enforced")
+
 print(("Parser tests passed: %d"):format(passed))

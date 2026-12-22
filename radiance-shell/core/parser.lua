@@ -1,4 +1,13 @@
+local MAX_SOURCE_LENGTH = 256 * 1024
+local MAX_TOKENS = 16384
+local MAX_NESTING = 64
+
 local function lexShell(source)
+  if type(source) ~= "string" then return nil, "source must be a string" end
+  if #source > MAX_SOURCE_LENGTH then
+    return nil, "source exceeds the 256 KiB limit"
+  end
+
   local tokens, word = {}, {}
   local quote, substitutionQuote, i, substitutionDepth = nil, nil, 1, 0
   local substitutionEscaped, parameterExpansion = false, false
@@ -28,6 +37,9 @@ local function lexShell(source)
         substitutionQuote = ch
       elseif ch == "(" then
         substitutionDepth = substitutionDepth + 1
+        if substitutionDepth > MAX_NESTING then
+          return nil, "command substitution nesting exceeds 64 levels"
+        end
       elseif ch == ")" then
         substitutionDepth = substitutionDepth - 1
       end
@@ -96,9 +108,12 @@ local function lexShell(source)
       word[#word + 1] = ch
       i = i + 1
     end
+
+    if #tokens > MAX_TOKENS then return nil, "token count exceeds 16384" end
   end
 
   flush()
+  if #tokens > MAX_TOKENS then return nil, "token count exceeds 16384" end
   if quote or substitutionDepth > 0 or parameterExpansion then return nil, "incomplete" end
   while tokens[#tokens] and tokens[#tokens].kind == "sep" do table.remove(tokens) end
   return tokens
@@ -106,7 +121,7 @@ end
 
 local function parseShell(source)
   local tokens, lexError = lexShell(source)
-  if not tokens then return nil, lexError, true end
+  if not tokens then return nil, lexError, lexError == "incomplete" end
   local position = 1
   local function peek() return tokens[position] end
   local function isWord(value)
@@ -117,7 +132,8 @@ local function parseShell(source)
     while peek() and peek().kind == "sep" do position = position + 1 end
   end
 
-  local parseList, parseAndOr, parseCommand
+  local parseList, parseAndOr, parseCommand, parseCommandBody
+  local parserDepth = 0
 
   parseList = function(stops)
     local nodes = {}
@@ -145,7 +161,7 @@ local function parseShell(source)
     return nodes
   end
 
-  parseCommand = function(stops)
+  parseCommandBody = function(stops)
     local token = peek()
     if not token then return nil, "incomplete", true end
 
@@ -308,6 +324,18 @@ local function parseShell(source)
     return { kind = "simple", words = words, redirect = redirect }
   end
 
+  parseCommand = function(stops)
+    if parserDepth >= MAX_NESTING then
+      return nil, "shell block nesting exceeds 64 levels", false
+    end
+
+    parserDepth = parserDepth + 1
+    local ok, node, err, incomplete = pcall(parseCommandBody, stops)
+    parserDepth = parserDepth - 1
+    if not ok then return nil, tostring(node), false end
+    return node, err, incomplete
+  end
+
   parseAndOr = function(stops)
     local first, err, incomplete = parseCommand(stops)
     if not first then return nil, err, incomplete end
@@ -334,5 +362,10 @@ end
 
 return {
   lex = lexShell,
-  parse = parseShell
+  parse = parseShell,
+  limits = {
+    maxSourceLength = MAX_SOURCE_LENGTH,
+    maxTokens = MAX_TOKENS,
+    maxNesting = MAX_NESTING
+  }
 }
