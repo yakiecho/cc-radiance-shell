@@ -130,6 +130,13 @@ return function(options)
       verify(fs.isDir(path("made/nested/child")), "mkdir nested path is missing")
       verify(invoke("mkdir", "made") == 1, "mkdir existing path should fail")
       verify(invoke("mkdir") == 2, "mkdir without a path should return usage status")
+      verify(invoke("mkdir", "-p", "made", "made/parents/child") == 0,
+        "mkdir -p did not accept existing or multiple paths")
+      verify(fs.isDir(path("made/parents/child")), "mkdir -p did not create nested directories")
+      verify(invoke("mkdir", "-q", "invalid-option") == 2,
+        "mkdir accepted an unknown option")
+      verify(invoke("mkdir", "-v", "made-verbose") == 0,
+        "mkdir -v did not create a directory")
     end)
 
     addTest("rm file, directory tree, missing and protected paths", "rm", function()
@@ -165,6 +172,13 @@ return function(options)
       verify(invoke("rmdir", "rmdir-link") == 1, "rmdir followed a symbolic link")
       verify(fs.exists(path("rmdir-link-target")), "rmdir removed the symbolic link target")
       verify(invoke("rmdir", api.APP_DIR) == 1, "rmdir did not protect the shell installation")
+      fs.makeDir(path("rmdir-first"))
+      fs.makeDir(path("rmdir-second"))
+      verify(invoke("rmdir", "rmdir-first", "rmdir-second") == 0,
+        "rmdir did not process multiple directories")
+      verify(not fs.exists(path("rmdir-first")) and not fs.exists(path("rmdir-second")),
+        "rmdir left a directory after a multi-path operation")
+      verify(invoke("rmdir", "-bad") == 2, "rmdir accepted an unsupported option")
     end)
 
     addTest("touch creates without truncating", "touch", function()
@@ -451,8 +465,13 @@ return function(options)
 
   local function utilityTests()
     addTest("help command reference", "help", function()
-      local _, output = invoke("help", "dk")
-      verify(contains(output, "dk -"), "help did not describe dk")
+      local status, output = invoke("help", "dk")
+      verify(status == 0 and contains(output, "dk -"), "help did not describe dk")
+      verify(invoke("help", "unknown-selftest-command") == 1,
+        "help returned success for an unknown command")
+      verify(invoke("help", "dk", "extra") == 2,
+        "help accepted an extra argument")
+      verify(invoke("help") == 0, "help command reference did not return success")
     end)
 
     addTest("version", "version", function()

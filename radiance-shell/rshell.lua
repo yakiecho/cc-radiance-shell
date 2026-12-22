@@ -395,6 +395,11 @@ local commandHelp = {
 }
 
 command("help", "Show the command help", function(args)
+  if #args > 2 then
+    usage("help [command]")
+    return 2
+  end
+
   local topic = args[2]
   if topic and commands[topic] then
     local info = commandHelp[topic]
@@ -406,16 +411,16 @@ command("help", "Show the command help", function(args)
     else
       print("No additional usage information is available.")
     end
-    return
+    return 0
   elseif topic then
     local path = shell.resolveProgram(topic)
     if path then
       print(topic .. " - is external CraftOS program")
       print("Arguments and options are documented by that program.")
-    else
-      out(colors and colors.red or 1, "No help for: " .. topic)
+      return 0
     end
-    return
+    out(colors and colors.red or 1, "No help for: " .. topic)
+    return 1
   end
 
   out(colors and colors.cyan or 1, "Radiance Shell " .. VERSION .. " | Command reference")
@@ -438,6 +443,7 @@ command("help", "Show the command help", function(args)
     end
     print("")
   end
+  return 0
 end)
 
 command("version", "Display Radiance Shell and CraftOS versions", function()
@@ -1086,25 +1092,68 @@ command("dk", "List/test storage devices", function(args)
   usage("dk [list|info|space|test|format|media|eject|label] [path|side] [value]")
   return 2
 end)
-command("mkdir", "Create a directory", function(args)
-  if not args[2] then usage("mkdir <path>"); return 2 end
-  local path = shell.resolve(args[2])
-  if not path then out(colors.red, "mkdir: invalid path: " .. args[2]); return 1 end
-  if isProtectedPath(path) then
-    out(colors.red, "mkdir: refusing to create a directory in a protected path: " .. path)
-    return 1
-  end
-  if fs.exists(path) then
-    out(colors.red, "mkdir: " .. args[2] .. ": already exists")
-    return 1
+command("mkdir", "Create directories", function(args)
+  local parents, verbose = false, false
+  local paths, parseOptions = {}, true
+
+  for index = 2, #args do
+    local value = args[index]
+    if parseOptions and value == "--" then
+      parseOptions = false
+    elseif parseOptions and value:sub(1, 2) == "--" then
+      if value == "--parents" then parents = true
+      elseif value == "--verbose" then verbose = true
+      else
+        usage("mkdir [-p] [-v] [--] directory...")
+        return 2
+      end
+    elseif parseOptions and value:sub(1, 1) == "-" and value ~= "-" then
+      for flag in value:sub(2):gmatch(".") do
+        if flag == "p" then parents = true
+        elseif flag == "v" then verbose = true
+        else
+          usage("mkdir [-p] [-v] [--] directory...")
+          return 2
+        end
+      end
+    else
+      paths[#paths + 1] = value
+    end
   end
 
-  local ok, err = pcall(fs.makeDir, path)
-  if not ok or not fs.exists(path) or not fs.isDir(path) then
-    out(colors.red, "mkdir: " .. args[2] .. ": " .. tostring(err or "creation failed"))
-    return 1
+  if #paths == 0 then
+    usage("mkdir [-p] [-v] [--] directory...")
+    return 2
   end
-  return 0
+
+  local failed = false
+  for _, name in ipairs(paths) do
+    local resolved = shell.resolve(name)
+    local path = resolved and fs.combine("/", resolved)
+    if not path then
+      out(colors.red, "mkdir: invalid path: " .. name)
+      failed = true
+    elseif isProtectedPath(path) then
+      out(colors.red, "mkdir: refusing to create a directory in a protected path: " .. path)
+      failed = true
+    elseif fs.exists(path) then
+      if parents and fs.isDir(path) then
+        if verbose then print("mkdir: already exists: " .. path) end
+      else
+        out(colors.red, "mkdir: " .. name .. ": already exists")
+        failed = true
+      end
+    else
+      local ok, err = pcall(fs.makeDir, path)
+      if not ok or not fs.exists(path) or not fs.isDir(path) then
+        out(colors.red, "mkdir: " .. name .. ": " .. tostring(err or "creation failed"))
+        failed = true
+      elseif verbose then
+        print("mkdir: created directory: " .. path)
+      end
+    end
+  end
+  return failed and 1 or 0
 end)
 command("rm", "Remove files; use -r for directories and -f to ignore missing paths", function(args)
   local recursive, force, verbose = false, false, false
@@ -2709,41 +2758,62 @@ command("stat", "Show detailed file or directory information", function(args)
   return failed and 1 or 0
 end)
 
-command("rmdir", "Remove an empty directory", function(args)
-  if not args[2] or args[2] == "" then
-    usage("rmdir <directory>")
+command("rmdir", "Remove empty directories", function(args)
+  local paths, parseOptions = {}, true
+  for index = 2, #args do
+    local value = args[index]
+    if parseOptions and value == "--" then
+      parseOptions = false
+    elseif parseOptions and value:sub(1, 1) == "-" and value ~= "-" then
+      usage("rmdir [--] directory...")
+      return 2
+    else
+      paths[#paths + 1] = value
+    end
+  end
+
+  if #paths == 0 then
+    usage("rmdir [--] directory...")
     return 2
   end
 
-  local rawPath = rawShellPath(args[2])
-  if links[rawPath] then
-    out(colors.red, "rmdir: refusing to follow a symbolic link: " .. args[2])
-    return 1
+  local failed = false
+  for _, name in ipairs(paths) do
+    local rawPath = rawShellPath(name)
+    if links[rawPath] then
+      out(colors.red, "rmdir: refusing to follow a symbolic link: " .. name)
+      failed = true
+    else
+      local resolved = shell.resolve(name)
+      local path = resolved and fs.combine("/", resolved)
+      if not path then
+        out(colors.red, "rmdir: invalid path: " .. name)
+        failed = true
+      elseif isProtectedPath(path) then
+        out(colors.red, "rmdir: refusing to remove a protected path: " .. path)
+        failed = true
+      elseif not fs.exists(path) or not fs.isDir(path) then
+        out(colors.red, "rmdir: directory not found: " .. path)
+        failed = true
+      else
+        local listOk, entries = pcall(fs.list, path)
+        if not listOk or type(entries) ~= "table" then
+          out(colors.red, "rmdir: cannot read directory: " .. path)
+          failed = true
+        elseif #entries > 0 then
+          out(colors.red, "rmdir: directory is not empty: " .. path)
+          failed = true
+        else
+          local removed, err = pcall(fs.delete, path)
+          if not removed or fs.exists(path) then
+            out(colors.red, "rmdir: cannot remove " .. path .. ": " .. tostring(err or "removal failed"))
+            failed = true
+          end
+        end
+      end
+    end
   end
-
-  local path = shell.resolve(args[2])
-  if not path then
-    out(colors.red, "rmdir: invalid path: " .. args[2])
-    return 1
-  end
-  if isProtectedPath(path) then
-    out(colors.red, "rmdir: refusing to remove a protected path: " .. path)
-    return 1
-  end
-  if not fs.exists(path) or not fs.isDir(path) then
-    out(colors.red, "rmdir: directory not found: " .. path)
-    return 1
-  end
-  if #fs.list(path) > 0 then
-    out(colors.red, "rmdir: directory is not empty: " .. path)
-    return 1
-  end
-  local ok, err = pcall(fs.delete, path)
-  if not ok then
-    out(colors.red, "rmdir: " .. tostring(err))
-    return 1
-  end
-  return 0
+  return failed and 1 or 0
 end)
 
 command("which", "Locate a command in the CraftOS path", function(args)
