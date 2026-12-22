@@ -154,7 +154,7 @@ local function unpackArchive(archivePath, destination)
   if fs.exists(stage) then fs.delete(stage) end
   ensure(stage)
 
-  local files = { "init.lua", "rshell.lua", "archive/tinyarc.lua", "core/parser.lua", "core/links.lua", "core/line_editor.lua", "core/completion.lua", "core/storage.lua", "core/file_utils.lua", "core/arithmetic.lua", "core/path_commands.lua", "core/stream_commands.lua", "core/storage_commands.lua", "tests/selftest.lua" }
+  local files = { "init.lua", "rshell.lua", "archive/tinyarc.lua", "core/parser.lua", "core/links.lua", "core/line_editor.lua", "core/completion.lua", "core/storage.lua", "core/file_utils.lua", "core/arithmetic.lua", "core/path_commands.lua", "core/stream_commands.lua", "core/storage_commands.lua", "core/file_commands.lua", "tests/selftest.lua" }
   for _, name in ipairs(files) do
     writeBinary(fs.combine(stage, name), tree[name])
   end
