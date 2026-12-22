@@ -13,7 +13,7 @@ local stringByte, stringChar, stringSub, tableConcat = string.byte, string.char,
 local bitAnd, bitOr, bitShiftLeft, bitShiftRight = bit32.band, bit32.bor, bit32.lshift, bit32.rshift
 local TA_FILE_ARCHIVE_MAGIC = "\0TINYARC\1"
 local TA_WINDOW_SIZE = 4096
-local TA_MAX_DISTANCE = 4098
+local TA_MAX_DISTANCE = 4095
 local TA_MAX_MATCH = 18
 local TA_OUTPUT_BLOCK = 256
 

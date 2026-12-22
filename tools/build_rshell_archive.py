@@ -113,15 +113,16 @@ def decompress(data):
 
         if code == 0:
             output.append(0)
-            continue
+        else:
+            distance = code >> 4
+            length = (code & 0x0F) + 3
+            if distance < 1 or distance > MAX_DISTANCE or distance > len(output):
+                raise ValueError("Compressed archive contains an invalid back-reference.")
 
-        distance = code >> 4
-        length = (code & 0x0F) + 3
-        if distance < 1 or distance > MAX_DISTANCE or distance > len(output):
-            raise ValueError("Compressed archive contains an invalid back-reference.")
-
-        for _ in range(length):
-            output.append(output[-distance])
+            for _ in range(length):
+                output.append(output[-distance])
+                if len(output) > 2 * 1024 * 1024:
+                    raise ValueError("Expanded archive exceeds the 2 MiB limit.")
 
         if len(output) > 2 * 1024 * 1024:
             raise ValueError("Expanded archive exceeds the 2 MiB limit.")
