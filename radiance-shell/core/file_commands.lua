@@ -66,7 +66,12 @@ local function uniqueCopyPath(destination, kind)
   error("could not allocate a temporary copy path for " .. destination)
 end
 
-local function copyPath(source, destination, noClobber, verbose)
+local function copyPath(source, destination, noClobber, verbose, depth)
+  depth = (depth or 0) + 1
+  if depth > 64 then
+    error("directory depth exceeds 64 levels")
+  end
+
   if fs.isDir(source) then
     if fs.exists(destination) and not fs.isDir(destination) then
       error("destination is not a directory: " .. destination)
@@ -75,7 +80,7 @@ local function copyPath(source, destination, noClobber, verbose)
     local entries = fs.list(source)
     table.sort(entries)
     for _, name in ipairs(entries) do
-      copyPath(fs.combine(source, name), fs.combine(destination, name), noClobber, verbose)
+      copyPath(fs.combine(source, name), fs.combine(destination, name), noClobber, verbose, depth)
     end
     if verbose then print(source .. " -> " .. destination) end
     return

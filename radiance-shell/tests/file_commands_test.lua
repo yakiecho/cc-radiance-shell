@@ -87,6 +87,22 @@ nodes["/sandbox/src/sub/child.txt"]={data="child"}
 nodes["/sandbox/source.txt"]={data="source"}
 assert(run("cp","src","copy")==1 and run("cp","-r","src","copy")==0)
 assert(fs.exists("/sandbox/copy/sub/child.txt"))
+assert(run("cp","-r","src","src/sub/inside")==1
+  and not fs.exists("/sandbox/src/sub/inside"),
+  "cp allowed copying a directory into itself")
+assert(run("mv","src","src/sub/inside")==1 and fs.exists("/sandbox/src"),
+  "mv allowed moving a directory into itself")
+
+nodes["/sandbox/deep"]={dir=true}
+local deepPath="/sandbox/deep"
+for _ = 1, 66 do
+  deepPath=deepPath.."/nested"
+  nodes[deepPath]={dir=true}
+end
+assert(run("cp","-r","deep","deep-copy")==1,
+  "cp did not enforce its directory depth limit")
+fs.delete("/sandbox/deep")
+if fs.exists("/sandbox/deep-copy") then fs.delete("/sandbox/deep-copy") end
 assert(run("cp","source.txt","target.txt")==0 and nodes["/sandbox/target.txt"].data=="source")
 assert(run("cp","-n","source.txt","target.txt")==0)
 local combinedStatus, combinedOutput = run("cp","-rv","src","copy-verbose")
