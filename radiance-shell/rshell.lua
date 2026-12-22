@@ -130,124 +130,24 @@ ensure(APP_DIR); ensure(HISTORY_DIR)
 
 
 -- Symbolic links
-local LINKS_PATH = APP_DIR .. "/links.db"
-local nativeFsOpen = fs.open
-local nativeShellResolve = shell.resolve
-local links = unserialize(readFile(LINKS_PATH), {})
-local function pathKey(path) return fs.combine("/", path) end
-local function pathWithin(path, parent)
-  path = pathKey(path)
-  parent = pathKey(parent)
-  if parent == "/" then return path:sub(1, 1) == "/" end
-  return path == parent or path:sub(1, #parent + 1) == parent .. "/"
-end
-local function saveLinks()
-  local handle = nativeFsOpen(LINKS_PATH, "w")
-  if not handle then return false end
-  handle.write(serialize(links))
-  handle.close()
-  return true
-end
-local normalizedLinks = {}
-for name, target in pairs(links) do
-  if type(name) == "string" and type(target) == "string" then
-    normalizedLinks[pathKey(name)] = pathKey(target)
-  end
-end
-links = normalizedLinks
-local function resolveLinkedPath(path, forbiddenPath)
-  local resolved = pathKey(path)
-  for _ = 1, 16 do
-    if forbiddenPath and (resolved == forbiddenPath
-      or resolved:sub(1, #forbiddenPath + 1) == forbiddenPath .. "/") then
-      return nil
-    end
-
-    local match, target
-    for name, value in pairs(links) do
-      if (resolved == name or resolved:sub(1, #name + 1) == name .. "/")
-        and (not match or #name > #match) then
-        match, target = name, value
-      end
-    end
-
-    if not match then return resolved end
-    resolved = pathKey(target .. resolved:sub(#match + 1))
-  end
-  return nil
-end
-
-local function resolveLinkPath(path)
-  return resolveLinkedPath(path)
-end
-
-local function rawShellPath(path)
-  return pathKey(nativeShellResolve(path))
-end
-
-local function resolveLinkTarget(path, newLink)
-  return resolveLinkedPath(path, newLink)
-end
-
-shell.resolve = function(path)
-  return resolveLinkPath(nativeShellResolve(path))
-end
-local nativeFsDelete, nativeFsMove = fs.delete, fs.move
-fs.delete = function(path)
-  local key = pathKey(path)
-  local result = table.pack(nativeFsDelete(path))
-  local changed = false
-  for name in pairs(links) do
-    if name == key or name:sub(1, #key + 1) == key .. "/" then
-      links[name] = nil
-      changed = true
-    end
-  end
-  if changed then saveLinks() end
-  return table.unpack(result, 1, result.n)
-end
-fs.move = function(source, destination)
-  local sourcePath, destinationPath = pathKey(source), pathKey(destination)
-  local result = table.pack(nativeFsMove(source, destination))
-  local moved, changed = {}, false
-  for name, target in pairs(links) do
-    if name == sourcePath or name:sub(1, #sourcePath + 1) == sourcePath .. "/" then
-      moved[destinationPath .. name:sub(#sourcePath + 1)] = target
-      links[name] = nil
-      changed = true
-    elseif target == sourcePath or target:sub(1, #sourcePath + 1) == sourcePath .. "/" then
-      links[name] = destinationPath .. target:sub(#sourcePath + 1)
-      changed = true
-    end
-  end
-  for name, target in pairs(moved) do links[name] = target end
-  if changed then saveLinks() end
-  return table.unpack(result, 1, result.n)
-end
-local function makeLinkedFS()
-  local wrapped = {}
-  for name, value in pairs(fs) do wrapped[name] = value end
-  local function resolvePath(path)
-    local result = resolveLinkPath(path)
-    return result or pathKey(path)
-  end
-  for _, name in ipairs({ "open", "exists", "isDir", "getSize", "getFreeSpace",
-    "getDrive", "getCapacity", "isReadOnly", "isDriveRoot", "list", "makeDir", "delete" }) do
-    local native = fs[name]
-    if type(native) == "function" then
-      wrapped[name] = function(path, ...)
-        return native(resolvePath(path), ...)
-      end
-    end
-  end
-  wrapped.move = function(source, destination)
-    return fs.move(resolvePath(source), resolvePath(destination))
-  end
-  wrapped.copy = function(source, destination)
-    return fs.copy(resolvePath(source), resolvePath(destination))
-  end
-  return wrapped
-end
+local LinkManager = dofile(APP_DIR .. "/core/links.lua")
+local linkManager = LinkManager.new({
+  fs = fs,
+  shell = shell,
+  path = APP_DIR .. "/links.db",
+  readFile = readFile,
+  serialize = serialize,
+  unserialize = unserialize
+})
+local links = linkManager.links
+local pathKey = linkManager.pathKey
+local pathWithin = linkManager.pathWithin
+local saveLinks = linkManager.save
+local resolveLinkedPath = linkManager.resolveLinkedPath
+local resolveLinkPath = linkManager.resolveLinkPath
+local rawShellPath = linkManager.rawShellPath
+local resolveLinkTarget = linkManager.resolveTarget
+local makeLinkedFS = linkManager.makeLinkedFS
 
 local storedConfig = readFile(CONFIG_PATH)
 local config = unserialize(storedConfig, defaults)
@@ -5173,7 +5073,8 @@ local function createSelfTestApi()
     shellArguments = copyState(snapshot.shellArguments or { [0] = "rshell" })
     commandEnv = copyState(snapshot.commandEnv or {})
     history = copyState(snapshot.history or {})
-    links = copyState(snapshot.links or {})
+    for key in pairs(links) do links[key] = nil end
+    for key, value in pairs(snapshot.links or {}) do links[key] = value end
     previousDirectory = snapshot.previousDirectory or "/"
     lastStatus = snapshot.lastStatus or 0
     exitRequested = snapshot.exitRequested == true

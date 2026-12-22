@@ -1,7 +1,7 @@
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE_FILES = ("init.lua", "rshell.lua", "archive/tinyarc.lua", "core/parser.lua", "tests/selftest.lua")
+SOURCE_FILES = ("init.lua", "rshell.lua", "archive/tinyarc.lua", "core/parser.lua", "core/links.lua", "tests/selftest.lua")
 OUTPUT_FILE = ROOT / "rshell.ta"
 MAX_DISTANCE = 4095
 MAX_MATCH = 18

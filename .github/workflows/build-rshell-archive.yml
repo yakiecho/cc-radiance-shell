@@ -43,6 +43,7 @@ jobs:
           luac5.2 -p radiance-shell/rshell.lua
           luac5.2 -p radiance-shell/archive/tinyarc.lua
           luac5.2 -p radiance-shell/core/parser.lua
+          luac5.2 -p radiance-shell/core/links.lua
           luac5.2 -p radiance-shell/tests/selftest.lua
 
       - name: Set up Python
