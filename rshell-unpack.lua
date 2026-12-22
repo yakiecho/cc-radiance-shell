@@ -111,6 +111,7 @@ local function decodeArchive(raw)
     ["core/parser.lua"] = true,
     ["core/links.lua"] = true,
     ["core/line_editor.lua"] = true,
+    ["core/completion.lua"] = true,
     ["tests/selftest.lua"] = true
   }
 
@@ -120,7 +121,7 @@ local function decodeArchive(raw)
     end
   end
 
-  for _, name in ipairs({ "init.lua", "rshell.lua", "archive/tinyarc.lua", "core/parser.lua", "core/links.lua", "core/line_editor.lua", "tests/selftest.lua" }) do
+  for _, name in ipairs({ "init.lua", "rshell.lua", "archive/tinyarc.lua", "core/parser.lua", "core/links.lua", "core/line_editor.lua", "core/completion.lua", "tests/selftest.lua" }) do
     if type(tree[name]) ~= "string" then
       error("Archive is incomplete. Missing " .. name .. ".", 0)
     end
@@ -146,7 +147,7 @@ local function unpackArchive(archivePath, destination)
   if fs.exists(stage) then fs.delete(stage) end
   ensure(stage)
 
-  local files = { "init.lua", "rshell.lua", "archive/tinyarc.lua", "core/parser.lua", "core/links.lua", "core/line_editor.lua", "tests/selftest.lua" }
+  local files = { "init.lua", "rshell.lua", "archive/tinyarc.lua", "core/parser.lua", "core/links.lua", "core/line_editor.lua", "core/completion.lua", "tests/selftest.lua" }
   for _, name in ipairs(files) do
     writeBinary(fs.combine(stage, name), tree[name])
   end

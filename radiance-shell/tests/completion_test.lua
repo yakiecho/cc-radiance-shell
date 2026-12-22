@@ -1,0 +1,64 @@
+local module = dofile("radiance-shell/core/completion.lua")
+local files = {
+  ["/"] = { "bin", "dir", "file.txt" },
+  ["/bin"] = { "hello.lua", "utility" },
+  ["/dir"] = { "nested" }
+}
+local directories = { ["/"] = true, ["/bin"] = true, ["/dir"] = true, ["/dir/nested"] = true }
+local fs = {
+  combine = function(base, path)
+    local joined = (base == "/" and "" or base) .. "/" .. tostring(path)
+    local parts = {}
+    for part in joined:gmatch("[^/]+") do
+      if part == ".." then table.remove(parts)
+      elseif part ~= "." and part ~= "" then parts[#parts + 1] = part end
+    end
+    return "/" .. table.concat(parts, "/")
+  end,
+  exists = function(path) return files[path] ~= nil or directories[path] == true end,
+  isDir = function(path) return directories[path] == true end,
+  list = function(path) return files[path] or {} end
+}
+local shell = {
+  path = function() return "/bin" end,
+  dir = function() return "/" end,
+  complete = function() return { "native", "other" } end
+}
+local commands = { echo = {}, ls = {}, cp = {}, cd = {}, ta = {}, dk = {}, help = {} }
+local config = { env = { HOME = "/", PATH = "/bin" }, aliases = { la = "ls -a", man = "help" } }
+local shellVariables = { SELFTEST_NAME = "test" }
+local commandEnv = {}
+local completion = module.new({
+  fs = fs, shell = shell, commands = commands,
+  getConfig = function() return config end,
+  getShellVariables = function() return shellVariables end,
+  getCommandEnv = function() return commandEnv end,
+  diskSides = function() return { "left" } end,
+  multishell = { getTabs = function() return { 1, 2 } end }
+})
+local passed = 0
+local function check(condition, message)
+  assert(condition, message)
+  passed = passed + 1
+end
+local function joined(input) return table.concat(completion(input), "|") end
+local commandsResult = joined("")
+check(commandsResult:find("echo", 1, true) ~= nil, "command completion omitted built-ins")
+check(commandsResult:find("la", 1, true) ~= nil, "command completion omitted aliases")
+check(commandsResult:find("hello", 1, true) ~= nil, "command completion omitted executable programs")
+local ta = joined("ta ")
+check(ta:find("pack", 1, true) ~= nil and ta:find("unpack", 1, true) ~= nil, "TinyArc completion failed")
+check(joined("dk "):find("format", 1, true) ~= nil, "disk command completion failed")
+check(joined("dk media "):find("left", 1, true) ~= nil, "disk side completion failed")
+check(joined("fg "):find("1", 1, true) ~= nil, "Multishell tab completion failed")
+local cd = joined("cd ")
+check(cd:find("dir/", 1, true) ~= nil, "directory-only completion omitted directory")
+check(not cd:find("file.txt", 1, true), "directory-only completion returned a file")
+check(joined("cp file "):find("dir/", 1, true) ~= nil, "file argument completion failed")
+check(joined("cp -"):find("-r", 1, true) ~= nil, "cp option completion failed")
+check(joined("$HO"):find("ME", 1, true) ~= nil, "environment variable completion failed")
+check(joined("%SELF"):find("TEST_NAME%", 1, true) ~= nil, "percent variable completion failed")
+check(joined("unknown "):find("native", 1, true) ~= nil, "native shell completion fallback failed")
+shellVariables = { FRESH_VARIABLE = "fresh" }
+check(joined("$FRESH"):find("_VARIABLE", 1, true) ~= nil, "completion did not observe updated variables")
+print(("Completion tests passed: %d"):format(passed))
