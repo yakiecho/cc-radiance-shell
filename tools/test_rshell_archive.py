@@ -42,6 +42,30 @@ class TinyArcTests(unittest.TestCase):
             encoded_name = b'[' + ARCHIVE.lua_quote(name.encode("utf-8")) + b']='
             self.assertIn(encoded_name, packed_tree)
 
+    def test_installation_lists_include_runtime_modules(self):
+        root = MODULE_PATH.parent.parent
+        installer = (root / "install.lua").read_text(encoding="utf-8")
+        unpacker = (root / "rshell-unpack.lua").read_text(encoding="utf-8")
+
+        required = {
+            "archive/tinyarc.lua",
+            "core/parser.lua",
+            "core/links.lua",
+            "core/line_editor.lua",
+            "core/completion.lua",
+            "core/storage.lua",
+            "core/file_utils.lua",
+            "core/arithmetic.lua",
+            "core/path_commands.lua",
+            "core/stream_commands.lua",
+        }
+
+        for name in required:
+            self.assertIn(name, ARCHIVE.SOURCE_FILES)
+            self.assertIn('"' + name + '"', installer)
+            self.assertIn('["' + name + '"] = true', unpacker)
+            self.assertIn('"' + name + '"', unpacker)
+
 
 if __name__ == "__main__":
     unittest.main()
