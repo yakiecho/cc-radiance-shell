@@ -895,6 +895,9 @@ local function taDecompress(data)
 
   local function emit(value)
     outLen = outLen + 1
+    if outLen > 2097152 then
+      error("Archive expands beyond the 2 MiB safety limit.", 0)
+    end
     window[((outLen - 1) % TA_WINDOW_SIZE) + 1] = value
 
     pendingCount = pendingCount + 1
