@@ -2702,244 +2702,41 @@ command("env", "Show environment variables", function()
   for _, key in ipairs(names) do print(key .. "=" .. getShellVariable(key)) end
 end)
 
-local function normalizeExitStatus(value)
-  if type(value) ~= "number" then
-    return value == false and 1 or 0
-  end
-  if value ~= value or value == math.huge or value == -math.huge then
-    return 1
-  end
-  return math.floor(value) % 256
-end
-
-local function executeSimpleRaw(node)
-  local args, assignments = {}, {}
-  local index = 1
-  while node.words[index] do
-    local key, rawValue = node.words[index]:match("^([%a_][%w_]*)=(.*)$")
-    if not key then break end
-    assignments[key] = expandWord(rawValue)
-    index = index + 1
-  end
-  for i = index, #node.words do args[#args + 1] = expandWord(node.words[i]) end
-
-  if #args == 0 then
-    for key, value in pairs(assignments) do
-      shellVariables[key] = value
-      if key == "PATH" then shell.setPath(value) end
-    end
-    return 0
-  end
-
-  local saved = {}
-  local oldPath = shell.path()
-  for key, value in pairs(assignments) do
-    saved[key] = shellVariables[key]
-    shellVariables[key] = value
-    if key == "PATH" then shell.setPath(value) end
-  end
-
-  local function restoreAssignments()
-    for key in pairs(assignments) do shellVariables[key] = saved[key] end
-    if assignments.PATH ~= nil then shell.setPath(oldPath) end
-  end
-
-  local name = args[1]
-  local status, flow = 0, nil
-
-  if name == "break" then
-    flow = "break"
-  elseif name == "continue" then
-    flow = "continue"
-  elseif name == "return" then
-    status, flow = tonumber(args[2]) or lastStatus, "return"
-  elseif name == "exit" then
-    exitRequested = true
-    status, flow = tonumber(args[2]) or lastStatus, "exit"
-  else
-    local alias = config.aliases[name]
-    if alias then
-      local prefix, aliasError = split(alias)
-      if not prefix then
-        out(colors.red, aliasError)
-        status = 2
-      else
-        for i = #args, 2, -1 do table.insert(prefix, 2, args[i]) end
-        args = prefix
-        name = args[1]
-      end
-    end
-
-    if status == 0 and shellFunctions[name] then
-      local oldArguments = shellArguments
-      shellArguments = { [0] = oldArguments[0] or "rshell" }
-      for i = 2, #args do shellArguments[#shellArguments + 1] = args[i] end
-      local ok, result, resultFlow = pcall(executeNodes, shellFunctions[name])
-      shellArguments = oldArguments
-      if not ok then
-        out(colors.red, result)
-        status = 1
-      else
-        status, flow = result, resultFlow
-      end
-      if flow == "return" then flow = nil end
-    elseif status == 0 and commands[name] then
-      local ok, result = pcall(commands[name].run, args)
-      if not ok then
-        out(colors.red, result)
-        status = 1
-      elseif type(result) == "number" then
-        status = result
-      elseif result == false then
-        status = 1
-      end
-    elseif status == 0 then
-      local resolved = resolveExecutable(name)
-      if not resolved then
-        out(colors.red, "Program not found: " .. name)
-        status = 127
-      else
-        local previousEnvironment = commandEnv
-        local childVariables = {}
-        for key, value in pairs(previousEnvironment) do childVariables[key] = value end
-        for key, value in pairs(assignments) do childVariables[key] = value end
-        commandEnv = childVariables
-        local ok, result = pcall(runShellProgram, resolved, { table.unpack(args, 2) })
-        commandEnv = previousEnvironment
-        if not ok then
-          out(colors.red, result)
-          status = 1
-        else
-          status = type(result) == "number" and result or (result and 0 or 1)
-        end
-      end
-    end
-  end
-
-  restoreAssignments()
-  return normalizeExitStatus(status), flow
-end
-
-local function executeSimple(node)
-  if not node.redirect then return executeSimpleRaw(node) end
-
-  local target = expandWord(node.redirect.target)
-  if target == "" then out(colors.red, "Redirection target is empty."); return 2 end
-  local path = shell.resolve(target)
-  if not path then out(colors.red, "Invalid redirection path: " .. target); return 1 end
-  if isProtectedPath(path) then
-    out(colors.red, "Refusing to redirect output to a protected path: " .. path)
-    return 1
-  end
-  if fs.exists(path) and fs.isDir(path) then
-    out(colors.red, "Redirection target is a directory: " .. path)
-    return 1
-  end
-
-  local parent = fs.getDir(path)
-  if parent == "" then parent = "/" end
-  if not fs.exists(parent) or not fs.isDir(parent) then
-    out(colors.red, "Redirection parent directory does not exist: " .. parent)
-    return 1
-  end
-
-  local mode = node.redirect.mode == ">>" and "a" or "w"
-  local handle, openError = fs.open(path, mode)
-  if not handle then out(colors.red, "Cannot open output file: " .. tostring(openError)); return 1 end
-
-  local previousCapture = outputCapture
-  local previousSink = outputCaptureSink
-  local previousSinkError = outputCaptureSinkError
-  outputCapture = {}
-  outputCaptureSink = function(value) handle.write(value) end
-  outputCaptureSinkError = nil
-  local ran, status, flow = pcall(executeSimpleRaw, { words = node.words })
-  local sinkError = outputCaptureSinkError
-  outputCapture = previousCapture
-  outputCaptureSink = previousSink
-  outputCaptureSinkError = previousSinkError
-
-  local closeOk, closeError = pcall(handle.close)
-  if not ran then
-    out(colors.red, status)
-    return 1
-  end
-  if sinkError then out(colors.red, "Cannot write output file: " .. tostring(sinkError)); return 1 end
-  if not closeOk then out(colors.red, "Cannot close output file: " .. tostring(closeError)); return 1 end
-  return tonumber(status) or 0, flow
-end
-
-local function executeNode(node)
-  if node.kind == "simple" then return executeSimple(node) end
-  if node.kind == "group" then return executeNodes(node.body) end
-  if node.kind == "function" then
-    shellFunctions[node.name] = node.body
-    return 0
-  end
-  if node.kind == "chain" then
-    local status, flow = executeNode(node.parts[1])
-    lastStatus = status
-    if flow then return status, flow end
-    for i = 2, #node.parts do
-      local part = node.parts[i]
-      if (part.operator == "&&" and status == 0) or (part.operator == "||" and status ~= 0) then
-        status, flow = executeNode(part.command)
-        lastStatus = status
-      end
-      if flow then return status, flow end
-    end
-    return status
-  end
-  if node.kind == "if" then
-    for _, branch in ipairs(node.branches) do
-      local status = executeNode(branch.condition)
-      lastStatus = status
-      if status == 0 then return executeNodes(branch.body) end
-    end
-    if node.elseBody then return executeNodes(node.elseBody) end
-    return 0
-  end
-  if node.kind == "for" then
-    local loopStatus = 0
-    for _, rawValue in ipairs(node.values) do
-      shellVariables[node.name] = expandWord(rawValue)
-      local status, flow = executeNodes(node.body)
-      loopStatus = status
-      if flow == "break" then return status end
-      if flow and flow ~= "continue" then return status, flow end
-      if exitRequested then return status, "exit" end
-    end
-    return loopStatus
-  end
-  if node.kind == "while" then
-    local loopStatus = 0
-    for _ = 1, 10000 do
-      local conditionStatus = executeNode(node.condition)
-      lastStatus = conditionStatus
-      if conditionStatus ~= 0 then return loopStatus end
-      local status, flow = executeNodes(node.body)
-      loopStatus = status
-      if flow == "break" then return status end
-      if flow and flow ~= "continue" then return status, flow end
-      if exitRequested then return status, "exit" end
-    end
-    out(colors.yellow, "Loop stopped after 10000 iterations.")
-    return 1
-  end
-  return 0
-end
-
-executeNodes = function(nodes)
-  local status = lastStatus
-  for _, node in ipairs(nodes) do
-    local flow
-    status, flow = executeNode(node)
-    lastStatus = status
-    if flow then return status, flow end
-    if exitRequested then return status, "exit" end
-  end
-  return status
-end
+local ExecutorModule = dofile(APP_DIR .. "/core/executor.lua")
+local executor = ExecutorModule.new({
+  expandWord = expandWord,
+  shellVariables = shellVariables,
+  shell = shell,
+  split = split,
+  getLastStatus = function() return lastStatus end,
+  setLastStatus = function(value) lastStatus = value end,
+  getExitRequested = function() return exitRequested end,
+  setExitRequested = function(value) exitRequested = value end,
+  getShellArguments = function() return shellArguments end,
+  setShellArguments = function(value) shellArguments = value end,
+  getCommandEnv = function() return commandEnv end,
+  setCommandEnv = function(value) commandEnv = value end,
+  getCaptureState = function()
+    return outputCapture, outputCaptureSink, outputCaptureSinkError
+  end,
+  setCaptureState = function(capture, sink, sinkError)
+    outputCapture, outputCaptureSink, outputCaptureSinkError = capture, sink, sinkError
+  end,
+  config = config,
+  out = out,
+  colors = colors,
+  shellFunctions = shellFunctions,
+  commands = commands,
+  resolveExecutable = resolveExecutable,
+  runShellProgram = runShellProgram,
+  fs = fs,
+  isProtectedPath = isProtectedPath
+})
+local normalizeExitStatus = executor.normalizeExitStatus
+local executeSimpleRaw = executor.executeSimpleRaw
+local executeSimple = executor.executeSimple
+local executeNode = executor.executeNode
+executeNodes = executor.executeNodes
 
 local function copyTable(source)
   local result = {}
