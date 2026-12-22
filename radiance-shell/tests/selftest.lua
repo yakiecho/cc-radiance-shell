@@ -499,6 +499,12 @@ return function(options)
 
     addTest("unset usage status", nil, function()
       verify(invoke("unset") == 2, "unset without an argument did not return usage status")
+      verify(invoke("unset", "USER", "HOSTNAME") == 2,
+        "unset accepted more than one variable")
+      verify(invoke("export", "UNKNOWN_SELFTEST_VARIABLE") == 2,
+        "export accepted an unknown variable")
+      verify(invoke("export", "1INVALID=value") == 2,
+        "export accepted an invalid variable name")
     end)
 
     addTest("Unix status codes for file commands", nil, function()
@@ -543,6 +549,31 @@ return function(options)
         "diff difference status mismatch")
       verify(invoke("diff", "status-lines.txt", "status-lines.txt") == 0,
         "diff identical status mismatch")
+
+      verify(invoke("tail") == 2, "tail usage status mismatch")
+      verify(invoke("tail", "-n", "bad", "status-lines.txt") == 2,
+        "tail accepted an invalid count")
+      verify(invoke("tail", "-n", "-1", "status-lines.txt") == 2,
+        "tail accepted a negative count")
+      verify(invoke("tail", "status-lines.txt", "extra") == 2,
+        "tail accepted an extra operand")
+      verify(invoke("tail", "-n", "2", "status-lines.txt") == 0,
+        "tail success status mismatch")
+      verify(invoke("tail", "missing-status-file.txt") == 1,
+        "tail read failure status mismatch")
+
+      verify(invoke("printf", "%d", "not-a-number") == 1,
+        "printf did not report a format error")
+      verify(invoke("printf", "ok") == 0, "printf success status mismatch")
+      verify(invoke("config", "unknown-action") == 2,
+        "config accepted an unknown subcommand")
+      verify(invoke("config", "show", "extra") == 2,
+        "config accepted an extra argument")
+      verify(invoke("seq", "1", "5", "invalid") == 2,
+        "seq accepted a non-numeric step")
+      verify(invoke("seq", "1", "5", "2", "extra") == 2,
+        "seq accepted an extra operand")
+      verify(invoke("date", "extra") == 2, "date accepted an unexpected argument")
     end)
 
     addTest("sysinfo", "sysinfo", function() invoke("sysinfo") end, false)

@@ -567,7 +567,7 @@ command("export", "Export shell variables to child programs", function(args)
 
   local pending = {}
   for i = 2, #args do
-    local key, value = args[i]:match("^([%w_]+)=(.*)$")
+    local key, value = args[i]:match("^([%a_][%w_]*)=(.*)$")
     if key then
       pending[key] = value
     else
@@ -581,7 +581,7 @@ command("export", "Export shell variables to child programs", function(args)
         pending[key] = getShellVariable(key)
       else
         usage("export NAME=value")
-        return
+        return 2
       end
     end
   end
@@ -592,13 +592,15 @@ command("export", "Export shell variables to child programs", function(args)
     if key == "PATH" then shell.setPath(value) end
   end
   saveConfig()
+  return 0
 end)
 command("unset", "Remove an environment or shell variable", function(args)
-  if not args[2] then usage("unset <name>"); return 2 end
+  if not args[2] or args[3] then usage("unset <name>"); return 2 end
   shellVariables[args[2]] = nil
   config.env[args[2]] = nil
   if args[2] == "PATH" then shell.setPath(DEFAULT_PATH) end
   saveConfig()
+  return 0
 end)
 command("sysinfo", "Show computer and resource information", function()
   print("Computer: " .. getComputerName() .. " (#" .. os.getComputerID() .. ")")
@@ -1209,15 +1211,25 @@ command("clip", "Show, set, clear or log the internal clipboard", function(args)
     print("Clipboard appended to " .. path)
     return 0
   elseif args[2] == "clear" then
-    setClipboard("")
+    if args[3] then usage("clip [set <text>|clear|log]"); return 2 end
+    if not setClipboard("") then
+      out(colors.red, "clip: could not save the clipboard")
+      return 1
+    end
     killBuffer = ""
     print("Clipboard cleared.")
+    return 0
   elseif args[2] == "set" then
-    setClipboard(table.concat(args, " ", 3))
+    if not setClipboard(table.concat(args, " ", 3)) then
+      out(colors.red, "clip: could not save the clipboard")
+      return 1
+    end
     killBuffer = clipboard
     print("Clipboard updated.")
+    return 0
   elseif args[2] == nil then
     if clipboard == "" then print("Clipboard is empty.") else print(clipboard) end
+    return 0
   else
     usage("clip [set <text>|clear|log]")
     return 2
@@ -2327,12 +2339,15 @@ command("bg", "Launch another Radiance Shell as multishell tab", function(args)
 end)
 
 command("fg", "Focus a background Radiance Shell tab", function(args)
+  if args[3] then usage("fg [tab-id]"); return 2 end
+  local requested = args[2]
+  local target = requested and tonumber(requested)
+  if requested and not target then usage("fg [tab-id]"); return 2 end
   if not multishell or type(multishell.setFocus) ~= "function" or type(multishell.getTabs) ~= "function" then
     out(colors and colors.red or 1, "Foreground tab switching requires Multishell.")
-    return
+    return 1
   end
   local tabs = multishell.getTabs()
-  local target = tonumber(args[2])
   local current = multishell.getCurrent and multishell.getCurrent()
   if not target then
     for i = #tabs, 1, -1 do
@@ -2344,13 +2359,18 @@ command("fg", "Focus a background Radiance Shell tab", function(args)
     end
   end
   if not target then
-    usage("fg [tab-id]")
-    return
+    out(colors and colors.red or 1, "No other Radiance Shell tab is available.")
+    return 1
   end
   local exists = false
   for _, tab in ipairs(tabs) do if tab == target then exists = true; break end end
-  if not exists then out(colors and colors.red or 1, "Multishell tab not found: " .. tostring(target)); return end
-  multishell.setFocus(target)
+  if not exists then out(colors and colors.red or 1, "Multishell tab not found: " .. tostring(target)); return 1 end
+  local ok, err = pcall(multishell.setFocus, target)
+  if not ok then
+    out(colors and colors.red or 1, "Could not focus tab: " .. tostring(err))
+    return 1
+  end
+  return 0
 end)
 
 command("ps", "List running CraftOS processes", function()
@@ -2489,11 +2509,21 @@ end)
 
 command("tail", "Show the last lines of a file", function(args)
   local count, file = 10, args[2]
-  if args[2] == "-n" then count = tonumber(args[3]) or 10; file = args[4] end
+  if args[2] == "-n" then
+    count, file = tonumber(args[3]), args[4]
+    if not count or count < 0 or count % 1 ~= 0 or args[5] ~= nil then
+      usage("tail [-n count] <file>")
+      return 2
+    end
+  elseif args[3] ~= nil or (file and file:sub(1, 1) == "-") then
+    usage("tail [-n count] <file>")
+    return 2
+  end
   if not file then usage("tail [-n count] <file>"); return 2 end
   local lines = readLines(file)
   if not lines then out(colors.red, "Cannot read file: " .. file); return 1 end
-  for i = math.max(1, #lines - math.max(0, count) + 1), #lines do print(lines[i]) end
+  for i = math.max(1, #lines - count + 1), #lines do print(lines[i]) end
+  return 0
 end)
 
 command("paste", "Merge file contents line by line or serially", function(args)
@@ -2763,8 +2793,10 @@ command("which", "Locate a command in the CraftOS path", function(args)
   return 1
 end)
 
-command("date", "Display the in-game date and time", function()
+command("date", "Display the in-game date and time", function(args)
+  if args[2] then usage("date"); return 2 end
   print(os.date("%Y-%m-%d %H:%M:%S"))
+  return 0
 end)
 
 command("sleep", "Wait for a number of seconds", function(args)
@@ -2776,10 +2808,20 @@ end)
 
 command("seq", "Print a sequence of integers", function(args)
   local first, last, step
-  if not args[2] then usage("seq <last> | seq <first> <last> [step]"); return 2 end
-  if args[3] then first, last, step = tonumber(args[2]), tonumber(args[3]), tonumber(args[4]) or 1
-  else first, last, step = 1, tonumber(args[2]), 1 end
-  if not first or not last or step == 0 then usage("seq <last> | seq <first> <last> [step]"); return 2 end
+  if not args[2] or #args > 4 then
+    usage("seq <last> | seq <first> <last> [step]")
+    return 2
+  end
+  if args[3] then
+    first, last = tonumber(args[2]), tonumber(args[3])
+    step = args[4] == nil and 1 or tonumber(args[4])
+  else
+    first, last, step = 1, tonumber(args[2]), 1
+  end
+  if not first or not last or not step or step == 0 then
+    usage("seq <last> | seq <first> <last> [step]")
+    return 2
+  end
   if (last - first) * step < 0 then return 0 end
   local value, count = first, 0
   while (step > 0 and value <= last) or (step < 0 and value >= last) do
@@ -2911,20 +2953,29 @@ command("printf", "Print formatted text", function(args)
   for i = 3, #args do values[#values + 1] = args[i] end
   format = format:gsub("\\n", "\n"):gsub("\\t", "\t"):gsub("\\\\", "\\")
   local ok, result = pcall(string.format, format, table.unpack(values))
-  if ok then write(result) else out(colors.red, result) end
+  if not ok then
+    out(colors.red, result)
+    return 1
+  end
+  write(result)
+  return 0
 end)
 
 command("config", "View or edit shell settings", function(args)
+  if args[3] ~= nil then usage("config [show|reset]"); return 2 end
   if args[2] == "reset" then
     config = textutils.unserialize(serialize(defaults))
     shell.setPath(DEFAULT_PATH)
     shellVariables = {}
     saveConfig()
     print("Defaults restored.")
+    return 0
   elseif args[2] == "show" or not args[2] then
     print(textutils.serialize(config, { compact = false }))
+    return 0
   else
     usage("config [show|reset]")
+    return 2
   end
 end)
 local CompletionModule = dofile(APP_DIR .. "/core/completion.lua")
