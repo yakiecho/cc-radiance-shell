@@ -27,7 +27,7 @@ local RADIANCE_SHELL_RESTORE_POINT = true
 %s
 ]]
 
-local APP_FILES = { "init.lua", "rshell.lua", "archive/tinyarc.lua", "core/parser.lua", "core/links.lua", "tests/selftest.lua" }
+local APP_FILES = { "init.lua", "rshell.lua", "archive/tinyarc.lua", "core/parser.lua", "core/links.lua", "core/line_editor.lua", "tests/selftest.lua" }
 local LEGACY_FILES = { "install.lua" }
 
 shell.run("set shell.allow_disk-startup false")

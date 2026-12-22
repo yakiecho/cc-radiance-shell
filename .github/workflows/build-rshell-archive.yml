@@ -12,7 +12,7 @@ on:
       - "radiance-shell/core/**"
       - "rshell-unpack.lua"
       - "install.lua"
-      - "radiance-shell/tests/selftest.lua"
+      - "radiance-shell/tests/**"
       - "tools/build_rshell_archive.py"
       - ".github/workflows/build-rshell-archive.yml"
 
@@ -44,7 +44,15 @@ jobs:
           luac5.2 -p radiance-shell/archive/tinyarc.lua
           luac5.2 -p radiance-shell/core/parser.lua
           luac5.2 -p radiance-shell/core/links.lua
+          luac5.2 -p radiance-shell/core/line_editor.lua
+          luac5.2 -p radiance-shell/tests/line_editor_test.lua
+          luac5.2 -p radiance-shell/tests/parser_test.lua
           luac5.2 -p radiance-shell/tests/selftest.lua
+
+      - name: Test Lua modules
+        run: |
+          lua5.2 radiance-shell/tests/parser_test.lua
+          lua5.2 radiance-shell/tests/line_editor_test.lua
 
       - name: Set up Python
         uses: actions/setup-python@v5
