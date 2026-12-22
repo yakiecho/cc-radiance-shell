@@ -495,6 +495,39 @@ return function(options)
   end
 
   local function utilityTests()
+    addTest("file helpers close handles after I/O errors", nil, function()
+      local nativeOpen = fs.open
+      local readClosed = false
+      fs.open = function(filePath, mode)
+        if filePath == path("sample.txt") and mode == "r" then
+          return {
+            readAll = function() error("injected read failure") end,
+            close = function() readClosed = true end
+          }
+        end
+        return nativeOpen(filePath, mode)
+      end
+      local readCallOk, readValue = pcall(api.readFile, path("sample.txt"))
+      fs.open = nativeOpen
+      verify(readCallOk and readValue == nil and readClosed,
+        "readFile did not close the handle after a read error")
+
+      local writeClosed = false
+      fs.open = function(filePath, mode)
+        if filePath == path("write-failure.txt") and mode == "w" then
+          return {
+            write = function() error("injected write failure") end,
+            close = function() writeClosed = true end
+          }
+        end
+        return nativeOpen(filePath, mode)
+      end
+      local writeCallOk, writeResult = pcall(api.writeFile, path("write-failure.txt"), "test")
+      fs.open = nativeOpen
+      verify(writeCallOk and writeResult == false and writeClosed,
+        "writeFile did not close the handle or report a write error")
+    end, false)
+
     addTest("exit status normalization", "true", function()
       verify(api.normalizeExitStatus(nil) == 0, "nil status was not normalized to success")
       verify(api.normalizeExitStatus(false) == 1, "false status was not normalized to failure")
