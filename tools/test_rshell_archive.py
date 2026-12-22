@@ -48,18 +48,7 @@ class TinyArcTests(unittest.TestCase):
         installer = (root / "install.lua").read_text(encoding="utf-8")
         unpacker = (root / "rshell-unpack.lua").read_text(encoding="utf-8")
 
-        required = {
-            "archive/tinyarc.lua",
-            "core/parser.lua",
-            "core/links.lua",
-            "core/line_editor.lua",
-            "core/completion.lua",
-            "core/storage.lua",
-            "core/file_utils.lua",
-            "core/arithmetic.lua",
-            "core/path_commands.lua",
-            "core/stream_commands.lua",
-        }
+        required = set(ARCHIVE.SOURCE_FILES)
 
         installer_match = re.search(r'APP_FILES\s*=\s*\{([^}]*)\}', installer, re.S)
         unpacker_allowed_match = re.search(r'local allowed\s*=\s*\{([^}]*)\}', unpacker, re.S)
@@ -70,14 +59,12 @@ class TinyArcTests(unittest.TestCase):
         self.assertIsNotNone(unpacker_files_match, "Unpacker extraction list not found")
 
         installer_files = set(re.findall(r'"([^"]+)"', installer_match.group(1)))
-        unpacker_allowed = set(re.findall(r'\\["([^"]+)"\\]\\s*=\\s*true', unpacker_allowed_match.group(1)))
+        unpacker_allowed = set(re.findall(r'\["([^"]+)"\]\s*=\s*true', unpacker_allowed_match.group(1)))
         unpacker_files = set(re.findall(r'"([^"]+)"', unpacker_files_match.group(1)))
 
-        for name in required:
-            self.assertIn(name, ARCHIVE.SOURCE_FILES)
-            self.assertIn(name, installer_files)
-            self.assertIn(name, unpacker_allowed)
-            self.assertIn(name, unpacker_files)
+        self.assertEqual(required, installer_files, "Installer APP_FILES differs from the archive")
+        self.assertEqual(required, unpacker_allowed, "Unpacker allowlist differs from the archive")
+        self.assertEqual(required, unpacker_files, "Unpacker extraction list differs from the archive")
 
 
 if __name__ == "__main__":
