@@ -124,6 +124,8 @@ return function(options)
     addTest("mkdir create, nested path and existing path", "mkdir", function()
       verify(invoke("mkdir", "made") == 0, "mkdir did not create a directory")
       verify(fs.isDir(path("made")), "mkdir path is missing")
+      verify(invoke("mkdir", "/usr/radiance-selftest") == 1,
+        "mkdir did not protect system directories")
       verify(invoke("mkdir", "made/nested/child") == 0, "mkdir did not create parent directories")
       verify(fs.isDir(path("made/nested/child")), "mkdir nested path is missing")
       verify(invoke("mkdir", "made") == 1, "mkdir existing path should fail")
@@ -618,6 +620,8 @@ return function(options)
       local _, secondOutput = invoke("mktemp", "temp.XXXXXX")
       local second = secondOutput:match("^([^\n]+)")
       verify(second and second ~= first and fs.exists(second), "mktemp reused an existing path")
+      verify(invoke("mktemp", "/usr/radiance.XXXXXX") == 1,
+        "mktemp did not protect system directories")
       local _, directoryOutput = invoke("mktemp", "-d", "work.XXXXXX")
       local directory = directoryOutput:match("^([^\n]+)")
       verify(directory and fs.isDir(directory), "mktemp -d did not create a directory")
@@ -679,8 +683,10 @@ return function(options)
   end
 
   local function applicationTests()
-    addTest("edit usage without opening editor", "edit", function()
+    addTest("edit usage and protected path", "edit", function()
       verify(invoke("edit") == 2, "edit usage status mismatch")
+      local status, output = invoke("edit", "/usr/protected-file")
+      verify(status == 1 and contains(output, "protected"), "edit did not protect system paths")
     end)
     addSkip("interactive Lua REPL", "lua", "Requires interactive keyboard input")
     addSkip("interactive editor keyboard and mouse workflow", nil, "Requires screen interaction")
@@ -706,6 +712,10 @@ return function(options)
         "ta did not preserve the original file name or binary contents")
       verify(runLine('ta pack "single source.bin" "single source.bin"') == 1,
         "ta allowed an archive to overwrite its source file")
+      verify(runLine('ta pack "single source.bin" "/usr/radiance-test.ta"') == 1,
+        "ta pack did not protect system paths")
+      verify(runLine('ta unpack single-file.ta "/usr"') == 1,
+        "ta unpack did not protect system paths")
     end)
 
     addTest("TinyArc rejects corrupt archives and traversal paths", "ta", function()
@@ -787,6 +797,8 @@ print("local-module-loaded")
       local copyStatus = runLine("cat sample.txt > cat-redirect.txt")
       verify(copyStatus == 0 and readFixture("cat-redirect.txt") == readFixture("sample.txt"),
         "redirection did not capture a built-in command")
+      verify(runLine("echo denied > /usr/radiance-redirect") == 1,
+        "redirection did not protect system paths")
       writeFixture("redirect-external.lua",
         'term.write("external term")\nprint("external print")\n')
       local externalStatus = runLine("redirect-external.lua > external-redirect.txt")

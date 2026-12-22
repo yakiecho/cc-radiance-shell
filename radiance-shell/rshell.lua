@@ -717,6 +717,9 @@ local function runTinyArc(args)
     if mode == "pack" and source and destination and not args[5] then
       local inputPath = taResolvePath(source)
       local outputPath = taResolvePath(destination)
+      if isProtectedPath(outputPath) then
+        error("Refusing to write an archive to a protected path: " .. outputPath, 0)
+      end
       if not fs.exists(inputPath) then
         error("Source not found: " .. tostring(source), 0)
       end
@@ -754,6 +757,9 @@ local function runTinyArc(args)
     elseif mode == "unpack" and source and destination and not args[5] then
       local inputPath = taResolvePath(source)
       local outputPath = taResolvePath(destination)
+      if isProtectedPath(outputPath) then
+        error("Refusing to extract an archive into a protected path: " .. outputPath, 0)
+      end
       if not fs.exists(inputPath) or fs.isDir(inputPath) then
         error("Archive file not found: " .. tostring(source), 0)
       end
@@ -838,6 +844,10 @@ command("dk", "List/test storage devices", function(args)
     if not fs.exists(path) then out(colors.red, "Path not found: " .. path); return 1 end
     local directory = fs.isDir(path) and path or fs.getDir(path)
     if directory == "" then directory = "/" end
+    if isProtectedPath(directory) then
+      out(colors.red, "Storage test: refusing to write in a protected path: " .. directory)
+      return 1
+    end
     if not fs.exists(directory) or not fs.isDir(directory) then
       out(colors.red, "Not a directory: " .. directory)
       return 1
@@ -1061,6 +1071,11 @@ end)
 command("mkdir", "Create a directory", function(args)
   if not args[2] then usage("mkdir <path>"); return 2 end
   local path = shell.resolve(args[2])
+  if not path then out(colors.red, "mkdir: invalid path: " .. args[2]); return 1 end
+  if isProtectedPath(path) then
+    out(colors.red, "mkdir: refusing to create a directory in a protected path: " .. path)
+    return 1
+  end
   if fs.exists(path) then
     out(colors.red, "mkdir: " .. args[2] .. ": already exists")
     return 1
@@ -1164,6 +1179,10 @@ command("clip", "Show, set, clear or log the internal clipboard", function(args)
     end
 
     local path = shell.resolve("clipboard.log")
+    if not path or isProtectedPath(path) then
+      out(colors.red, "clip: refusing to write clipboard.log to a protected or invalid path")
+      return 1
+    end
     local ok, handle, err = pcall(fs.open, path, "a")
     if not ok or not handle then
       out(colors.red, "clip: cannot open clipboard.log: " .. tostring(ok and err or handle))
@@ -2000,9 +2019,15 @@ end)
 
 command("edit", "Open the CraftOS editor", function(args)
   if not args[2] then usage("edit <file>"); return 2 end
+  local path = shell.resolve(args[2])
+  if not path then out(colors.red, "edit: invalid path: " .. args[2]); return 1 end
+  if isProtectedPath(path) then
+    out(colors.red, "edit: refusing to modify a protected path: " .. path)
+    return 1
+  end
   local editor = shell.resolveProgram("edit")
   if not editor then out(colors.red, "CraftOS editor was not found."); return 127 end
-  return runExternalProgram(editor, { shell.resolve(args[2]) })
+  return runExternalProgram(editor, { path })
 end)
 local function prettyValue(value, depth, seen)
   local kind = type(value)
@@ -2272,6 +2297,10 @@ command("mktemp", "Create a unique temporary file or directory", function(args)
   if not resolved then out(colors.red, "mktemp: invalid template"); return 1 end
   local parent = fs.getDir(resolved)
   if parent == "" then parent = "/" end
+  if isProtectedPath(resolved) or isProtectedPath(parent) then
+    out(colors.red, "mktemp: refusing to create a temporary path in a protected location")
+    return 1
+  end
   if usingDefault and not fs.exists(parent) then
     local made, makeError = pcall(fs.makeDir, parent)
     if not made then out(colors.red, "mktemp: " .. tostring(makeError)); return 1 end
@@ -2317,7 +2346,11 @@ end)
 
 command("touch", "Create an empty file", function(args)
   local path = requirePath(args, "touch <file>")
-  if not path then return end
+  if not path then return 2 end
+  if isProtectedPath(path) then
+    out(colors.red, "touch: refusing to create a file in a protected path: " .. path)
+    return 1
+  end
   if fs.exists(path) then
     if fs.isDir(path) then out(colors.red, "Is a directory."); return 1 end
     return 0
@@ -3314,6 +3347,10 @@ local function executeSimple(node)
   if target == "" then out(colors.red, "Redirection target is empty."); return 2 end
   local path = shell.resolve(target)
   if not path then out(colors.red, "Invalid redirection path: " .. target); return 1 end
+  if isProtectedPath(path) then
+    out(colors.red, "Refusing to redirect output to a protected path: " .. path)
+    return 1
+  end
   if fs.exists(path) and fs.isDir(path) then
     out(colors.red, "Redirection target is a directory: " .. path)
     return 1
