@@ -4133,6 +4133,7 @@ end
 local getLineSuggestions = LineEditor.getLineSuggestions
 local handleLineEditorInputEvent = LineEditor.handleLineEditorInputEvent
 local handleCommonLineEditorKey = LineEditor.handleCommonLineEditorKey
+local handleHorizontalLineEditorKey = LineEditor.handleHorizontalLineEditorKey
 
 readLineTerminal = function(replaceChar, commandHistory, completion, default, syntax, scrollPrompt)
   local startX, startY = term.getCursorPos()
@@ -4454,11 +4455,11 @@ readLineTerminal = function(replaceChar, commandHistory, completion, default, sy
         if handled == "exit" then
           term.setCursorBlink(false)
           return nil
-        elseif not handled and eventValue == keys.left then
-          if cursor > 0 then moveCursor(cursor - 1, false) end
-        elseif not handled and eventValue == keys.right then
-          if cursor < #input then moveCursor(cursor + 1, false)
-          elseif #suggestions > 0 then insert(suggestions[suggestionIndex]) end
+        elseif not handled and (eventValue == keys.left or eventValue == keys.right) then
+          suggestionIndex = handleHorizontalLineEditorKey(
+            eventValue, suggestions, suggestionIndex, cursor, #input,
+            { moveCursor = moveCursor, insert = insert, redraw = render }
+          )
         elseif not handled and eventValue == keys.enter then
           if syntax == "lua" and scrollPrompt and scrollOffset > 0 then
             scrollOffset = 0
@@ -4664,22 +4665,11 @@ local function readCommandLine(promptText, commandHistory, completion)
         if handled == "exit" then
           term.setCursorBlink(false)
           return nil
-        elseif not handled and eventValue == keys.left then
-          if suggestions and #suggestions > 1 then
-            suggestionIndex = (suggestionIndex - 2) % #suggestions + 1
-            redraw()
-          elseif cursor > 0 then
-            moveCursor(cursor - 1, false)
-          end
-        elseif not handled and eventValue == keys.right then
-          if suggestions and #suggestions > 1 then
-            suggestionIndex = suggestionIndex % #suggestions + 1
-            redraw()
-          elseif cursor < #input then
-            moveCursor(cursor + 1, false)
-          elseif suggestions then
-            insert(suggestions[suggestionIndex])
-          end
+        elseif not handled and (eventValue == keys.left or eventValue == keys.right) then
+          suggestionIndex = handleHorizontalLineEditorKey(
+            eventValue, suggestions, suggestionIndex, cursor, #input,
+            { moveCursor = moveCursor, insert = insert, redraw = redraw }
+          )
         elseif not handled and eventValue == keys.enter then
           term.setCursorBlink(false)
           suggestions = nil

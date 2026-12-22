@@ -175,6 +175,32 @@ local function new(options)
     return true
   end
 
+  local function handleHorizontalLineEditorKey(key, suggestions, suggestionIndex, cursor, inputLength, editor)
+    local count = type(suggestions) == "table" and #suggestions or 0
+
+    if key == keys.left then
+      if count > 1 then
+        suggestionIndex = (suggestionIndex - 2) % count + 1
+        editor.redraw()
+      elseif cursor > 0 then
+        editor.moveCursor(cursor - 1, false)
+      end
+      return suggestionIndex, true
+    elseif key == keys.right then
+      if count > 1 then
+        suggestionIndex = suggestionIndex % count + 1
+        editor.redraw()
+      elseif cursor < inputLength then
+        editor.moveCursor(cursor + 1, false)
+      elseif count > 0 then
+        editor.insert(suggestions[suggestionIndex or 1])
+      end
+      return suggestionIndex, true
+    end
+
+    return suggestionIndex, false
+  end
+
   return {
     insertLineText = insertLineText,
     removeLineSelection = removeLineSelection,
@@ -184,7 +210,8 @@ local function new(options)
     getScrollbackSelectionText = getScrollbackSelectionText,
     getLineSuggestions = getLineSuggestions,
     handleLineEditorInputEvent = handleLineEditorInputEvent,
-    handleCommonLineEditorKey = handleCommonLineEditorKey
+    handleCommonLineEditorKey = handleCommonLineEditorKey,
+    handleHorizontalLineEditorKey = handleHorizontalLineEditorKey
   }
 end
 
