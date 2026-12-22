@@ -913,6 +913,7 @@ local FileCommands = FileCommandsModule.new({
   saveLinks = saveLinks,
   isProtectedPath = isProtectedPath,
   pathWithin = pathWithin,
+  appDir = APP_DIR,
   colors = colors,
   out = out,
   print = print,

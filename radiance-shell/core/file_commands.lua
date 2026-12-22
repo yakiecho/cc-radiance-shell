@@ -13,6 +13,7 @@ local function new(options)
   local print = options.print or print
   local usage = assert(options.usage, "file commands: usage is required")
   local os = options.os or os
+  local APP_DIR = options.appDir or "/usr/lib/radiance-shell"
 
   local function snapshotLinks()
     local snapshot = {}
