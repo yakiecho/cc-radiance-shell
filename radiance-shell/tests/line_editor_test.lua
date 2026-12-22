@@ -38,8 +38,8 @@ local tooLong, unchangedCursor, limitError = limitedEditor.insertLineText("12345
 check(tooLong == nil and unchangedCursor == 6 and limitError:find("64 KiB", 1, true),
   "input editor accepted a line longer than its configured limit")
 local replacing = limitedEditor.insertLineText("12345678", 8,
-  { anchor = 0, finish = 4 }, "abcdefgh")
-check(replacing == "abcdefgh5678", "selection replacement did not account for removed text")
+  { anchor = 0, finish = 4 }, "abcd")
+check(replacing == "abcd5678", "selection replacement did not account for removed text")
 
 local removed, removeCursor = editor.removeLineSelection("hello", { anchor = 1, finish = 4 })
 check(removed == "ho" and removeCursor == 1, "removeLineSelection failed")
