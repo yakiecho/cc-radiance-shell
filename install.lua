@@ -169,33 +169,131 @@ local function installFiles()
   local currentStartup = readFile(STARTUP)
   local alreadyInstalled = currentStartup
     and currentStartup:find(STARTUP_MARKER, 1, true) ~= nil
+  local hadStartupState = fs.exists(STARTUP_STATE)
+  local fileNames = {}
 
-  ensure(BACKUP_DIR)
+  for _, name in ipairs(APP_FILES) do fileNames[#fileNames + 1] = name end
+  for _, name in ipairs(LEGACY_FILES) do fileNames[#fileNames + 1] = name end
 
-  if not fs.exists(STARTUP_STATE) then
-    if currentStartup ~= nil then
-      fs.copy(STARTUP, BACKUP_STARTUP)
+  local previousDir = fs.combine(STAGE, "previous")
+  ensure(previousDir)
+
+  -- Preserve all current files before replacing the first one.
+  local hadFiles = {}
+  for _, name in ipairs(fileNames) do
+    local target = fs.combine(APP_DIR, name)
+    local backup = fs.combine(previousDir, name)
+    hadFiles[name] = fs.exists(target)
+
+    if hadFiles[name] then
+      if fs.isDir(target) then
+        error("Cannot replace a directory with a runtime file: " .. target, 0)
+      end
+
+      ensure(fs.getDir(backup))
+      local copied, copyError = pcall(fs.copy, target, backup)
+      if not copied or not fs.exists(backup) or fs.isDir(backup) then
+        error("Cannot preserve the existing file " .. target .. ": "
+          .. tostring(copyError or "backup was not created"), 0)
+      end
     end
-    writeFile(STARTUP_STATE, currentStartup ~= nil and "1" or "0")
   end
 
-  for _, name in ipairs(APP_FILES) do
-    local staged = fs.combine(EXTRACTED_DIR, name)
+  local startupWriteAttempted = false
+  local startupStateWasCreated = false
+  local startupBackupWasCreated = false
+
+  local installed, installError = pcall(function()
+    ensure(BACKUP_DIR)
+
+    if not hadStartupState then
+      if currentStartup ~= nil then
+        if fs.exists(BACKUP_STARTUP) then fs.delete(BACKUP_STARTUP) end
+        local copied, copyError = pcall(fs.copy, STARTUP, BACKUP_STARTUP)
+        if not copied or not fs.exists(BACKUP_STARTUP) then
+          error("Cannot preserve startup.lua: " .. tostring(copyError or "backup was not created"), 0)
+        end
+        startupBackupWasCreated = true
+      end
+
+      writeFile(STARTUP_STATE, currentStartup ~= nil and "1" or "0")
+      startupStateWasCreated = fs.exists(STARTUP_STATE)
+    end
+
+    for _, name in ipairs(APP_FILES) do
+      local staged = fs.combine(EXTRACTED_DIR, name)
+      local target = fs.combine(APP_DIR, name)
+
+      if not fs.exists(staged) or fs.isDir(staged) then
+        error("Staged runtime file is missing: " .. name, 0)
+      end
+
+      if fs.exists(target) then fs.delete(target) end
+      ensure(fs.getDir(target))
+      fs.move(staged, target)
+
+      if not fs.exists(target) or fs.isDir(target) then
+        error("Runtime file was not installed: " .. name, 0)
+      end
+    end
+
+    for _, name in ipairs(LEGACY_FILES) do
+      local target = fs.combine(APP_DIR, name)
+      if fs.exists(target) then fs.delete(target) end
+    end
+
+    if not alreadyInstalled then
+      startupWriteAttempted = true
+      writeFile(STARTUP, string.format(STARTUP_TEMPLATE, currentStartup or ""))
+    end
+  end)
+
+  if installed then return end
+
+  local rollbackErrors = {}
+  local function attemptRollback(label, callback)
+    local ok, err = pcall(callback)
+    if not ok then rollbackErrors[#rollbackErrors + 1] = label .. ": " .. tostring(err) end
+  end
+
+  if startupWriteAttempted then
+    attemptRollback("startup.lua", function()
+      if currentStartup == nil then
+        if fs.exists(STARTUP) then fs.delete(STARTUP) end
+      else
+        writeFile(STARTUP, currentStartup)
+      end
+    end)
+  end
+
+  for index = #fileNames, 1, -1 do
+    local name = fileNames[index]
     local target = fs.combine(APP_DIR, name)
+    local backup = fs.combine(previousDir, name)
 
-    if fs.exists(target) then fs.delete(target) end
-    ensure(fs.getDir(target))
-    fs.move(staged, target)
+    attemptRollback(name, function()
+      if fs.exists(target) then fs.delete(target) end
+
+      if hadFiles[name] then
+        if not fs.exists(backup) or fs.isDir(backup) then
+          error("preserved copy is missing: " .. backup)
+        end
+        ensure(fs.getDir(target))
+        fs.move(backup, target)
+        if not fs.exists(target) then error("restore did not create " .. target) end
+      end
+    end)
   end
 
-  for _, name in ipairs(LEGACY_FILES) do
-    local target = fs.combine(APP_DIR, name)
-    if fs.exists(target) then fs.delete(target) end
+  if #rollbackErrors == 0 then
+    if startupStateWasCreated and fs.exists(STARTUP_STATE) then fs.delete(STARTUP_STATE) end
+    if startupBackupWasCreated and fs.exists(BACKUP_STARTUP) then fs.delete(BACKUP_STARTUP) end
+    error("Installation failed; previous files were restored: " .. tostring(installError), 0)
   end
 
-  if not alreadyInstalled then
-    writeFile(STARTUP, string.format(STARTUP_TEMPLATE, currentStartup or ""))
-  end
+  error("Installation failed: " .. tostring(installError)
+    .. "; rollback incomplete. Recovery files remain at " .. previousDir
+    .. ". " .. table.concat(rollbackErrors, "; "), 0)
 end
 
 local function install(archive, unpacker)
@@ -215,7 +313,14 @@ local function install(archive, unpacker)
     installFiles()
   end)
 
-  if fs.exists(STAGE) then fs.delete(STAGE) end
+  local keepRecoveryFiles = not ok
+    and tostring(err):find("Recovery files remain at", 1, true) ~= nil
+  if fs.exists(STAGE) and not keepRecoveryFiles then
+    local cleaned, cleanupError = pcall(fs.delete, STAGE)
+    if not cleaned and ok then
+      printError("Could not remove installer staging files: " .. tostring(cleanupError))
+    end
+  end
   if not ok then error(err, 0) end
 
   addAppToPath()
