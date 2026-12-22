@@ -6,14 +6,14 @@ local function check(condition, message)
 end
 
 local tokens = assert(parser.lex('echo "hello world"; false && echo no || echo yes'))
-check(#tokens == 8, "lexer token count changed")
+check(#tokens == 10, "lexer token count changed")
 check(tokens[1].kind == "word" and tokens[1].raw == "echo", "first command token is wrong")
 check(tokens[2].kind == "word" and tokens[2].raw == '"hello world"', "quoted token was split")
 check(tokens[3].kind == "sep", "statement separator was not tokenized")
 check(tokens[5].kind == "op" and tokens[5].value == "&&", "logical AND was not tokenized")
 
 local ast = assert(parser.parse('echo "hello world"; false && echo no || echo yes'))
-check(#ast == 3, "statement list length is wrong")
+check(#ast == 2, "statement list length is wrong")
 check(ast[1].kind == "chain" and ast[1].parts[1].words[1] == "echo",
   "simple command AST is wrong")
 check(ast[2].kind == "chain" and #ast[2].parts == 3, "AND/OR chain AST is wrong")

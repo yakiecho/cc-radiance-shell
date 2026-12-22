@@ -98,7 +98,7 @@ check(state.input == "hello world", "Ctrl+Y yank failed")
 check(editor.handleCommonLineEditorKey(values.v, true, false, true, state),
   "Ctrl+Shift+V should be handled")
 check(state.input == "hello worldclipboard", "clipboard paste failed")
-state.input, state.cursor = "abc", 0
+state.input, state.cursor = "", 0
 check(editor.handleCommonLineEditorKey(values.d, true, false, false, state) == "exit",
   "Ctrl+D on an empty input should signal exit")
 check(editor.handleCommonLineEditorKey(values.left, false, false, false, state) == false,
