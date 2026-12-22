@@ -324,10 +324,6 @@ local commandHelp = {
     usage = "tree [path]",
     examples = { "tree", "tree /usr/lib" }
   },
-  du = {
-    usage = "du [-h] [-a] [-s] [path ...]",
-    examples = { "du -h .", "du -a /rom", "du -s -h /" }
-  },
   head = {
     usage = "head [-n count] <file>",
     examples = { "head startup.lua", "head -n 5 startup.lua" }
