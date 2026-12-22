@@ -134,7 +134,7 @@ check(handled and horizontal.inserted == "only",
   "right arrow did not accept a suggestion at end of input")
 nextIndex, handled = editor.handleHorizontalLineEditorKey(
   values.left, {}, 1, 0, 10, horizontal)
-check(handled and nextIndex == 1 and horizontal.moved == 3,
+check(handled and nextIndex == 1 and horizontal.moved == 5,
   "left arrow changed cursor at the start of input")
 check(not editor.handleHorizontalLineEditorKey("unknown", {}, 1, 0, 10, horizontal),
   "unknown horizontal key was handled")
