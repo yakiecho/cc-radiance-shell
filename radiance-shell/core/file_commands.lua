@@ -244,8 +244,6 @@ local function cp(args)
       end
     else
       operands[#operands + 1] = value
-    else
-      operands[#operands + 1] = value
     end
   end
 
