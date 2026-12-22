@@ -521,8 +521,10 @@ command("alias", "List or define command aliases", function(args)
   end
 end)
 command("unalias", "Remove an alias", function(args)
-  if not args[2] then usage("unalias <name>"); return end
-  config.aliases[args[2]] = nil; saveConfig()
+  if not args[2] then usage("unalias <name>"); return 2 end
+  config.aliases[args[2]] = nil
+  saveConfig()
+  return 0
 end)
 command("export", "Export shell variables to child programs", function(args)
   if not args[2] then
@@ -2279,15 +2281,19 @@ command("lua", "Start the Lua REPL", function()
   return 0
 end)
 command("bg", "Launch another Radiance Shell as multishell tab", function(args)
-  if args[2] then usage("bg"); return end
+  if args[2] then usage("bg"); return 2 end
   if not multishell or type(multishell.launch) ~= "function" then
     out(colors and colors.red or 1, "Require an advanced computer with Multishell.")
-    return
+    return 1
   end
   local tab = multishell.launch(_ENV, APP_DIR .. "/rshell.lua")
-  if not tab then out(colors and colors.red or 1, "Could not launch Radiance Shell."); return end
+  if not tab then
+    out(colors and colors.red or 1, "Could not launch Radiance Shell.")
+    return 1
+  end
   if multishell.setTitle then multishell.setTitle(tab, "Radiance Shell") end
   print("Radiance Shell started in background tab #" .. tostring(tab) .. ".")
+  return 0
 end)
 
 command("fg", "Focus a background Radiance Shell tab", function(args)
@@ -2325,13 +2331,14 @@ command("ps", "List running CraftOS processes", function()
 end)
 command("kill", "Terminate a multishell tab by ID", function(args)
   local id = tonumber(args[2])
-  if not id then usage("kill <tab-id>"); return end
+  if not id then usage("kill <tab-id>"); return 2 end
   if multishell and multishell.getTabs then
     for _, tab in ipairs(multishell.getTabs()) do
-      if tab == id then multishell.terminate(tab); return end
+      if tab == id then multishell.terminate(tab); return 0 end
     end
   end
   out(colors and colors.red or 1, "Tab not found or multishell unavailable.")
+  return 1
 end)
 
 command("mktemp", "Create a unique temporary file or directory", function(args)
@@ -2503,10 +2510,12 @@ command("paste", "Merge file contents line by line or serially", function(args)
 end)
 
 command("wc", "Count lines, words and bytes", function(args)
-  if not args[2] then usage("wc <file>"); return end
+  if not args[2] then usage("wc <file>"); return 2 end
+  local failed = false
   for i = 2, #args do
-    local value = readFile(shell.resolve(args[i]))
-    if value == nil then out(colors.red, "Cannot read: " .. args[i])
+    local path = shell.resolve(args[i])
+    local value = path and readFile(path)
+    if value == nil then out(colors.red, "Cannot read: " .. args[i]); failed = true
     else
       local _, lineCount = value:gsub("\n", "")
       local wordCount = 0
@@ -2514,6 +2523,7 @@ command("wc", "Count lines, words and bytes", function(args)
       print(("%7d %7d %7d %s"):format(lineCount, wordCount, #value, args[i]))
     end
   end
+  return failed and 1 or 0
 end)
 
 command("grep", "Search text in files", function(args)
@@ -2526,21 +2536,27 @@ command("grep", "Search text in files", function(args)
     index = index + 1
   end
   local pattern = args[index]
-  if not pattern or not args[index + 1] then usage("grep [-i] [-n] <text> <file>"); return end
+  if not pattern or not args[index + 1] then usage("grep [-i] [-n] <text> <file>"); return 2 end
+  local matched, failed = false, false
   for fileIndex = index + 1, #args do
     local file = args[fileIndex]
     local lines = readLines(file)
-    if not lines then out(colors.red, "Cannot read: " .. file)
+    if not lines then
+      out(colors.red, "Cannot read: " .. file)
+      failed = true
     else
       for lineNo, line in ipairs(lines) do
         local haystack, needle = line, pattern
         if ignoreCase then haystack, needle = line:lower(), pattern:lower() end
         if haystack:find(needle, 1, true) then
+          matched = true
           print((showLine and (lineNo .. ":") or "") .. line)
         end
       end
     end
   end
+  if failed then return 2 end
+  return matched and 0 or 1
 end)
 
 command("find", "Find files by name, type or depth", function(args)
@@ -2757,10 +2773,12 @@ command("rmdir", "Remove an empty directory", function(args)
 end)
 
 command("which", "Locate a command in the CraftOS path", function(args)
-  if not args[2] then usage("which <command>"); return end
-  if commands[args[2]] then print("Radiance builtin: " .. args[2]); return end
+  if not args[2] then usage("which <command>"); return 2 end
+  if commands[args[2]] then print("Radiance builtin: " .. args[2]); return 0 end
   local path = shell.resolveProgram(args[2])
-  if path then print(path) else out(colors.red, "Command not found: " .. args[2]) end
+  if path then print(path); return 0 end
+  out(colors.red, "Command not found: " .. args[2])
+  return 1
 end)
 
 command("date", "Display the in-game date and time", function()
@@ -2769,22 +2787,24 @@ end)
 
 command("sleep", "Wait for a number of seconds", function(args)
   local seconds = tonumber(args[2])
-  if not seconds or seconds < 0 then usage("sleep <seconds>"); return end
+  if not seconds or seconds < 0 then usage("sleep <seconds>"); return 2 end
   os.sleep(seconds)
+  return 0
 end)
 
 command("seq", "Print a sequence of integers", function(args)
   local first, last, step
-  if not args[2] then usage("seq <last> | seq <first> <last> [step]"); return end
+  if not args[2] then usage("seq <last> | seq <first> <last> [step]"); return 2 end
   if args[3] then first, last, step = tonumber(args[2]), tonumber(args[3]), tonumber(args[4]) or 1
   else first, last, step = 1, tonumber(args[2]), 1 end
-  if not first or not last or step == 0 then usage("seq <last> | seq <first> <last> [step]"); return end
-  if (last - first) * step < 0 then return end
+  if not first or not last or step == 0 then usage("seq <last> | seq <first> <last> [step]"); return 2 end
+  if (last - first) * step < 0 then return 0 end
   local value, count = first, 0
   while (step > 0 and value <= last) or (step < 0 and value >= last) do
     print(value); value = value + step; count = count + 1
     if count >= 1000 then out(colors.yellow, "Output limited to 1000 lines."); break end
   end
+  return 0
 end)
 
 command("sort", "Sort lines in a text file", function(args)
