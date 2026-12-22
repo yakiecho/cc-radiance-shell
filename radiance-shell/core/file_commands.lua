@@ -27,6 +27,30 @@ local function new(options)
     return saveLinks()
   end
 
+  local function updateBackupLinks(backup, destination)
+    local snapshot = snapshotLinks()
+    local changed = false
+
+    for linkName, targetPath in pairs(links) do
+      if pathWithin(targetPath, backup) then
+        links[linkName] = destination .. targetPath:sub(#backup + 1)
+        changed = true
+      end
+    end
+
+    if not changed then return true end
+
+    local saveCallOk, saved, saveError = pcall(saveLinks)
+    if saveCallOk and saved == true then return true end
+
+    local failure = saveCallOk and (saveError or "link database update failed") or saved
+    local rollbackOk, rollbackError = pcall(restoreLinks, snapshot)
+    if not rollbackOk then
+      failure = tostring(failure) .. "; link rollback failed: " .. tostring(rollbackError)
+    end
+    return false, failure
+  end
+
 local copySequence = 0
 local function uniqueCopyPath(destination, kind)
   local directory = fs.getDir(destination)
@@ -106,14 +130,11 @@ local function copyPath(source, destination, noClobber, verbose)
   end
 
   if backup then
-    local changedTargets = false
-    for linkName, targetPath in pairs(links) do
-      if pathWithin(targetPath, backup) then
-        links[linkName] = destination .. targetPath:sub(#backup + 1)
-        changedTargets = true
-      end
+    local linksUpdated, linkError = updateBackupLinks(backup, destination)
+    if not linksUpdated then
+      error("copy completed, but symbolic links still use the preserved original at "
+        .. backup .. ": " .. tostring(linkError))
     end
-    if changedTargets then saveLinks() end
 
     local removed, removeError = pcall(fs.delete, backup)
     if not removed or fs.exists(backup) then
@@ -177,8 +198,13 @@ local function rm(args)
       if fs.exists(rawPath) then
         ok, err = pcall(fs.delete, rawPath)
       else
+        local oldTarget = links[rawPath]
         links[rawPath] = nil
-        saveLinks()
+        local saveCallOk, saved, saveError = pcall(saveLinks)
+        if not saveCallOk or saved ~= true then
+          links[rawPath] = oldTarget
+          ok, err = false, saveCallOk and (saveError or "could not save link metadata") or saved
+        end
       end
       if not ok then
         out(colors.red, "rm: cannot remove '" .. name .. "': " .. tostring(err))
@@ -446,19 +472,17 @@ local function mv(args)
               failed = true
             else
               if backup then
-                local changedTargets = false
-                for linkName, targetPath in pairs(links) do
-                  if pathWithin(targetPath, backup) then
-                    links[linkName] = target .. targetPath:sub(#backup + 1)
-                    changedTargets = true
+                local linksUpdated, linkError = updateBackupLinks(backup, target)
+                if not linksUpdated then
+                  out(colors.red, "mv: move completed, but symbolic links still use the preserved original at "
+                    .. backup .. ": " .. tostring(linkError))
+                  failed = true
+                else
+                  local removed, removeError = pcall(fs.delete, backup)
+                  if not removed or fs.exists(backup) then
+                    out(colors.yellow, "mv: move completed, but temporary backup remains at "
+                      .. backup .. ": " .. tostring(removeError or "delete did not complete"))
                   end
-                end
-                if changedTargets then saveLinks() end
-
-                local removed, removeError = pcall(fs.delete, backup)
-                if not removed or fs.exists(backup) then
-                  out(colors.yellow, "mv: move completed, but temporary backup remains at "
-                    .. backup .. ": " .. tostring(removeError or "delete did not complete"))
                 end
               end
               if verbose then print(sourceArg .. " -> " .. target) end
@@ -547,8 +571,13 @@ local function unlink(args)
       if fs.exists(path) then
         ok, err = pcall(fs.delete, path)
       else
+        local oldTarget = links[path]
         links[path] = nil
-        saveLinks()
+        local saveCallOk, saved, saveError = pcall(saveLinks)
+        if not saveCallOk or saved ~= true then
+          links[path] = oldTarget
+          ok, err = false, saveCallOk and (saveError or "could not save link metadata") or saved
+        end
       end
       if not ok then
         out(colors.red, "unlink: cannot remove " .. args[i] .. ": " .. tostring(err))

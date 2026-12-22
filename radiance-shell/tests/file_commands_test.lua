@@ -64,7 +64,8 @@ function fs.open(p,mode) p=norm(p); if mode~="w" or not fs.exists(parent(p)) the
 end
 local function resolve(p) p=tostring(p); return norm(p:sub(1,1)=="/" and p or "/sandbox/"..p) end
 local shell={resolve=resolve,dir=function() return "/sandbox" end}
-local function saveLinks() return true end
+local failSaveLinks = false
+local function saveLinks() return not failSaveLinks end
 local function isWithin(path,root) return within(path,root) end
 local commands=FileCommands.new({
   fs=fs,shell=shell,links=links,rawShellPath=resolve,
@@ -126,4 +127,38 @@ assert(fs.exists("/sandbox/moved.txt"), "failed move removed its source")
 assert(nodes["/sandbox/existing.txt"].data=="keep", "failed move did not restore destination")
 assert(links["/sandbox/existing-link.txt"]=="/sandbox/existing.txt",
   "failed move left a symbolic link pointing at its temporary backup")
+
+-- Keep the original file and its symlink reachable if the final link update fails.
+nodes["/sandbox/copy-source.txt"]={data="new copy"}
+nodes["/sandbox/target.txt"]={data="old copy"}
+links["/sandbox/target-link.txt"]="/sandbox/target.txt"
+failSaveLinks=true
+local copyStatus=run("cp","copy-source.txt","target.txt")
+failSaveLinks=false
+local copyBackup=links["/sandbox/target-link.txt"]
+assert(copyStatus==1 and copyBackup and copyBackup~="/sandbox/target.txt" and fs.exists(copyBackup),
+  "cp discarded its original backup after a link database failure")
+assert(nodes["/sandbox/target.txt"].data=="new copy",
+  "cp did not install the new file before reporting the link metadata failure")
+
+nodes["/sandbox/move-source.txt"]={data="new move"}
+nodes["/sandbox/move-target.txt"]={data="old move"}
+links["/sandbox/move-target-link.txt"]="/sandbox/move-target.txt"
+failSaveLinks=true
+local moveStatus=run("mv","move-source.txt","move-target.txt")
+failSaveLinks=false
+local moveBackup=links["/sandbox/move-target-link.txt"]
+assert(moveStatus==1 and moveBackup and moveBackup~="/sandbox/move-target.txt" and fs.exists(moveBackup),
+  "mv discarded its original backup after a link database failure")
+assert(nodes["/sandbox/move-target.txt"].data=="new move",
+  "mv did not install the source after reporting the link metadata failure")
+
+links["/sandbox/dangling-link.txt"]="/sandbox/source.txt"
+failSaveLinks=true
+local unlinkStatus=run("unlink","dangling-link.txt")
+failSaveLinks=false
+assert(unlinkStatus==1 and links["/sandbox/dangling-link.txt"]=="/sandbox/source.txt",
+  "unlink removed dangling-link metadata even though persistence failed")
+assert(run("unlink","dangling-link.txt")==0 and not links["/sandbox/dangling-link.txt"],
+  "unlink could not remove a dangling link after persistence recovered")
 print("File command tests passed.")
