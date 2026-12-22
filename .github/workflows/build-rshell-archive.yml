@@ -44,6 +44,9 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Test TinyArc
+        run: python -m unittest discover -s tools -p 'test_*.py' -v
+
       - name: Build rshell.ta
         run: python tools/build_rshell_archive.py
 
