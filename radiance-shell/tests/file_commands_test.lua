@@ -88,6 +88,17 @@ assert(run("cp","src","copy")==1 and run("cp","-r","src","copy")==0)
 assert(fs.exists("/sandbox/copy/sub/child.txt"))
 assert(run("cp","source.txt","target.txt")==0 and nodes["/sandbox/target.txt"].data=="source")
 assert(run("cp","-n","source.txt","target.txt")==0)
+local combinedStatus, combinedOutput = run("cp","-rv","src","copy-verbose")
+assert(combinedStatus==0 and combinedOutput:find("->",1,true),
+  "cp did not accept grouped -r and -v options")
+assert(fs.exists("/sandbox/copy-verbose/sub/child.txt"),
+  "cp grouped options did not copy the directory tree")
+assert(run("cp","-nr","source.txt","target.txt")==0,
+  "cp did not accept grouped -n and -r options")
+assert(nodes["/sandbox/target.txt"].data=="source",
+  "cp -n replaced an existing file")
+assert(run("cp","-rx","src","invalid-copy")==2,
+  "cp accepted an unknown option in a grouped flag")
 assert(run("cp","source.txt","/protected/new.txt")==1)
 local oldCopy=fs.copy; fs.copy=function() end
 assert(run("cp","source.txt","no-copy.txt")==1); fs.copy=oldCopy

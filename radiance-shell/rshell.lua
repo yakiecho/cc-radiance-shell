@@ -337,7 +337,7 @@ local commandHelp = {
     examples = { "find . -name *.lua", "find /rom -type d", "find . -iname readme* -maxdepth 3" }
   },
   cp = {
-    usage = "cp [-r] [-n] [-v] SOURCE... DESTINATION",
+    usage = "cp [-rR] [-n] [-v] [--] SOURCE... DESTINATION",
     examples = { "cp file.txt backup.txt", "cp -r project backup", "cp -r -n project /disk", "cp -v a.txt b.txt archive/" }
   },
   dk = {

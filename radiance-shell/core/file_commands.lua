@@ -221,22 +221,36 @@ local function cp(args)
     local value = args[index]
     if parseOptions and value == "--" then
       parseOptions = false
-    elseif parseOptions and (value == "-r" or value == "-R" or value == "--recursive") then
-      recursive = true
-    elseif parseOptions and (value == "-n" or value == "--no-clobber") then
-      noClobber = true
-    elseif parseOptions and (value == "-v" or value == "--verbose") then
-      verbose = true
-    elseif parseOptions and value:sub(1, 1) == "-" then
-      usage("cp [-r] [-n] [-v] [--] SOURCE... DESTINATION")
-      return 2
+    elseif parseOptions and value:sub(1, 2) == "--" then
+      if value == "--recursive" then
+        recursive = true
+      elseif value == "--no-clobber" then
+        noClobber = true
+      elseif value == "--verbose" then
+        verbose = true
+      else
+        usage("cp [-rR] [-n] [-v] [--] SOURCE... DESTINATION")
+        return 2
+      end
+    elseif parseOptions and value:sub(1, 1) == "-" and value ~= "-" then
+      for flag in value:sub(2):gmatch(".") do
+        if flag == "r" or flag == "R" then recursive = true
+        elseif flag == "n" then noClobber = true
+        elseif flag == "v" then verbose = true
+        else
+          usage("cp [-rR] [-n] [-v] [--] SOURCE... DESTINATION")
+          return 2
+        end
+      end
+    else
+      operands[#operands + 1] = value
     else
       operands[#operands + 1] = value
     end
   end
 
   if #operands < 2 then
-    usage("cp [-r] [-n] [-v] [--] SOURCE... DESTINATION")
+    usage("cp [-rR] [-n] [-v] [--] SOURCE... DESTINATION")
     return 2
   end
 
