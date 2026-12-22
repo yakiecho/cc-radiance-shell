@@ -278,6 +278,20 @@ end
 local function usage(text) out(colors and colors.yellow or 1, "Usage: " .. text) end
 local FileUtilsModule = dofile(APP_DIR .. "/core/file_utils.lua")
 local FileUtils = FileUtilsModule.new({ shell = shell, readFile = readFile })
+
+local PathCommandsModule = dofile(APP_DIR .. "/core/path_commands.lua")
+local PathCommands = PathCommandsModule.new({
+  fs = fs,
+  shell = shell,
+  formatBytes = formatBytes,
+  out = out,
+  print = print
+})
+command("basename", "Print the final component of a path", PathCommands.basename)
+command("dirname", "Print the directory component of a path", PathCommands.dirname)
+command("tree", "List a directory tree", PathCommands.tree)
+command("du", "Estimate file and directory sizes", PathCommands.du)
+
 local readLines = FileUtils.readLines
 local globMatch = FileUtils.globMatch
 local formatBytes = FileUtils.formatBytes
@@ -288,6 +302,22 @@ local commandHelp = {
   ls = {
     usage = "ls [-a] [path]",
     examples = { "ls", "ls -a", "ls -a /disk" }
+  },
+  basename = {
+    usage = "basename <path> [suffix]",
+    examples = { "basename /usr/lib/startup.lua", "basename archive.tar .tar" }
+  },
+  dirname = {
+    usage = "dirname <path>...",
+    examples = { "dirname /usr/lib/startup.lua", "dirname folder/file.txt" }
+  },
+  tree = {
+    usage = "tree [path]",
+    examples = { "tree", "tree /usr/lib" }
+  },
+  du = {
+    usage = "du [-h] [-a] [-s] [path ...]",
+    examples = { "du -h .", "du -a /rom", "du -s -h /" }
   },
   head = {
     usage = "head [-n count] <file>",
@@ -385,7 +415,7 @@ command("help", "Show the command help", function(args)
   print("")
 
   local groups = {
-    { "Navigation and files", { "pwd", "cd", "ls", "find", "tree", "stat", "du", "mkdir", "rmdir", "touch", "mktemp", "file", "hexdump", "strings", "ln", "unlink", "cp", "mv", "rm" } },
+    { "Navigation and files", { "pwd", "cd", "ls", "basename", "dirname", "find", "tree", "stat", "du", "mkdir", "rmdir", "touch", "mktemp", "file", "hexdump", "strings", "ln", "unlink", "cp", "mv", "rm" } },
     { "Text processing", { "cat", "less", "paste", "links", "head", "tail", "grep", "wc", "sort", "uniq", "cut", "diff", "comm", "bc", "echo", "printf" } },
     { "Shell and configuration", { "help", "history", "alias", "unalias", "export", "unset", "env", "clip", "which", "config", "bg", "fg" } },
     { "System", { "whoami", "version", "sysinfo", "label", "uptime", "date", "sleep", "dk", "ps", "kill", "test", "[", "true", "false" } },

@@ -12,7 +12,7 @@ Download the installer for the `alpha` branch:
 wget https://raw.githubusercontent.com/yakiecho/cc-radiance-shell/alpha/install.lua install.lua
 ```
 
-The main shell code is located in `rshell.lua`. During installation, the installer prepends its startup code to `startup.lua`, if the file exists. During uninstallation, the previous `startup.lua` is restored.
+The shell entry point and command loop are in `rshell.lua`; reusable parser, editor, completion, storage, filesystem, arithmetic and archive code is kept in `radiance-shell/core/` and `radiance-shell/archive/`. During installation, the installer prepends its startup code to `startup.lua`, if the file exists. During uninstallation, the previous `startup.lua` is restored.
 
 ## Starting the shell
 
@@ -173,7 +173,7 @@ Enter `lua` to open the Lua REPL environment.
 
 External programs run in a separate terminal window buffer. There are still a few bugs in this area. When a program finishes, regardless of its result, Radiance Shell restores the terminal to its original state and preserves the scrollback history. Output from external programs is added to this history as it appears.
 
-Other features include command aliases, a customizable prompt, and various file and text processing utilities, such as `find`, `grep`, `head`, `tail`, `wc`, `sort`, `uniq`, `cut`, `diff`, `du`, and `stat`.
+Other features include command aliases, a customizable prompt, and file utilities such as `basename`, `dirname`, `tree`, `du`, `find`, `grep`, `head`, `tail`, `wc`, `sort`, `uniq`, `cut`, `diff`, and `stat`. `tree` lists a directory recursively; `du` reports file and directory sizes.
 
 ### TinyArc archives
 
