@@ -1,4 +1,5 @@
 import importlib.util
+import re
 import unittest
 from pathlib import Path
 
@@ -60,9 +61,9 @@ class TinyArcTests(unittest.TestCase):
             "core/stream_commands.lua",
         }
 
-        installer_match = re.search(r'APP_FILES\\s*=\\s*\\{([^}]*)\\}', installer, re.S)
-        unpacker_allowed_match = re.search(r'local allowed\\s*=\\s*\\{([^}]*)\\}', unpacker, re.S)
-        unpacker_files_match = re.search(r'local files\\s*=\\s*\\{([^}]*)\\}', unpacker, re.S)
+        installer_match = re.search(r'APP_FILES\s*=\s*\{([^}]*)\}', installer, re.S)
+        unpacker_allowed_match = re.search(r'local allowed\s*=\s*\{([^}]*)\}', unpacker, re.S)
+        unpacker_files_match = re.search(r'local files\s*=\s*\{([^}]*)\}', unpacker, re.S)
 
         self.assertIsNotNone(installer_match, "Installer APP_FILES list not found")
         self.assertIsNotNone(unpacker_allowed_match, "Unpacker allowlist not found")
