@@ -53,6 +53,8 @@ jobs:
           luac5.2 -p radiance-shell/core/path_commands.lua
           luac5.2 -p radiance-shell/core/stream_commands.lua
           luac5.2 -p radiance-shell/core/storage_commands.lua
+          luac5.2 -p radiance-shell/core/file_commands.lua
+          luac5.2 -p radiance-shell/tests/file_commands_test.lua
           luac5.2 -p radiance-shell/tests/storage_commands_test.lua
           luac5.2 -p radiance-shell/tests/path_commands_test.lua
           luac5.2 -p radiance-shell/tests/stream_commands_test.lua
@@ -76,6 +78,7 @@ jobs:
           lua5.2 radiance-shell/tests/path_commands_test.lua
           lua5.2 radiance-shell/tests/stream_commands_test.lua
           lua5.2 radiance-shell/tests/storage_commands_test.lua
+          lua5.2 radiance-shell/tests/file_commands_test.lua
           lua5.2 radiance-shell/tests/links_test.lua
 
       - name: Set up Python
