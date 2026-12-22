@@ -233,40 +233,33 @@ local HISTORY_MAX_BYTES = 256 * 1024
 local HISTORY_FILE_LIMIT = 512 * 1024
 local HISTORY_LINE_LIMIT = 65536
 
-local function historyLimits()
+local function historyOptions()
   local configured = math.floor(tonumber(config.historyLimit) or 100)
-  return math.max(0, math.min(configured, 1000))
+  return {
+    maxEntries = math.max(0, math.min(configured, 1000)),
+    maxLineLength = HISTORY_LINE_LIMIT,
+    maxBytes = HISTORY_MAX_BYTES
+  }
 end
 
-local function loadHistory()
-  local existsOk, exists = pcall(fs.exists, HISTORY_PATH)
-  if not existsOk or not exists then return {} end
-
-  local sizeOk, size = pcall(fs.getSize, HISTORY_PATH)
+local function loadHistoryFile(path)
+  local sizeOk, size = pcall(fs.getSize, path)
   if not sizeOk or type(size) ~= "number" or size > HISTORY_FILE_LIMIT then
     return {}
   end
-
-  local stored = unserialize(readFile(HISTORY_PATH), {})
-  return History.normalize(stored, {
-    maxEntries = historyLimits(),
-    maxLineLength = HISTORY_LINE_LIMIT,
-    maxBytes = HISTORY_MAX_BYTES
-  })
+  return History.normalize(unserialize(readFile(path), {}), historyOptions())
 end
 
-local history = loadHistory()
+local function saveHistoryFile(path, entries)
+  local trimmed = History.normalize(entries, historyOptions())
+  for index = #entries, 1, -1 do entries[index] = nil end
+  for index, value in ipairs(trimmed) do entries[index] = value end
+  return writeFile(path, serialize(entries))
+end
+
+local history = loadHistoryFile(HISTORY_PATH)
 local function saveHistory()
-  local trimmed = History.normalize(history, {
-    maxEntries = historyLimits(),
-    maxLineLength = HISTORY_LINE_LIMIT,
-    maxBytes = HISTORY_MAX_BYTES
-  })
-
-  for index = #history, 1, -1 do history[index] = nil end
-  for index, value in ipairs(trimmed) do history[index] = value end
-
-  local saved, saveError = writeFile(HISTORY_PATH, serialize(history))
+  local saved, saveError = saveHistoryFile(HISTORY_PATH, history)
   if not saved then
     out(colors.yellow, "history: could not save history: " .. tostring(saveError))
   end
@@ -573,7 +566,7 @@ command("history", "Show shell and Lua REPL history", function()
   end
 
   print("Lua REPL:")
-  local luaHistory = unserialize(readFile(LUA_HISTORY), {})
+  local luaHistory = loadHistoryFile(LUA_HISTORY)
   if #luaHistory == 0 then
     print("  (empty)")
   else
@@ -1672,8 +1665,11 @@ command("lua", "Start the Lua REPL", function()
     return nil, false, err, tostring(err):find("<eof>", 1, true) ~= nil
   end
   local function saveLuaHistory()
-    while #luaHistory > (tonumber(config.historyLimit) or 100) do table.remove(luaHistory, 1) end
-    writeFile(LUA_HISTORY, serialize(luaHistory))
+    local saved, saveError = saveHistoryFile(LUA_HISTORY, luaHistory)
+    if not saved then
+      out(colors.yellow, "history: could not save Lua history: " .. tostring(saveError))
+    end
+    return saved
   end
   local function runRepl()
     while true do
