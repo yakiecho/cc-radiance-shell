@@ -24,7 +24,7 @@ local shell = {
   dir = function() return "/" end,
   complete = function() return { "native", "other" } end
 }
-local commands = { echo = {}, ls = {}, cp = {}, cd = {}, ta = {}, dk = {}, help = {} }
+local commands = { echo = {}, ls = {}, cp = {}, cd = {}, ta = {}, dk = {}, help = {}, future_builtin = {} }
 local config = { env = { HOME = "/", PATH = "/bin" }, aliases = { la = "ls -a", man = "help" } }
 local shellVariables = { SELFTEST_NAME = "test" }
 local commandEnv = {}
@@ -44,6 +44,8 @@ end
 local function joined(input) return table.concat(completion(input), "|") end
 local commandsResult = joined("")
 check(commandsResult:find("echo", 1, true) ~= nil, "command completion omitted built-ins")
+check(joined("future_builtin "):find("file.txt", 1, true) ~= nil,
+  "new built-in commands did not receive generic path completion")
 check(commandsResult:find("la", 1, true) ~= nil, "command completion omitted aliases")
 check(commandsResult:find("hello", 1, true) ~= nil, "command completion omitted executable programs")
 local ta = joined("ta ")

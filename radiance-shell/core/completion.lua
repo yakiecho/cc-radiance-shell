@@ -221,7 +221,9 @@ local function new(options)
       add("show"); add("reset")
     elseif commandName == "clip" and argIndex == 2 then
       add("set"); add("clear"); add("log")
-    elseif commandName and not commands[commandName] then
+    elseif commandName and commands[commandName] then
+      addPaths(false)
+    elseif commandName then
       if type(shell.complete) == "function" then
         local ok, nativeOptions = pcall(shell.complete, text)
         if ok and type(nativeOptions) == "table" then
