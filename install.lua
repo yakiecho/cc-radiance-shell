@@ -200,8 +200,6 @@ local function installFiles()
   end
 
   local startupWriteAttempted = false
-  local startupStateWasCreated = false
-  local startupBackupWasCreated = false
 
   local installed, installError = pcall(function()
     ensure(BACKUP_DIR)
@@ -213,11 +211,9 @@ local function installFiles()
         if not copied or not fs.exists(BACKUP_STARTUP) then
           error("Cannot preserve startup.lua: " .. tostring(copyError or "backup was not created"), 0)
         end
-        startupBackupWasCreated = true
       end
 
       writeFile(STARTUP_STATE, currentStartup ~= nil and "1" or "0")
-      startupStateWasCreated = fs.exists(STARTUP_STATE)
     end
 
     for _, name in ipairs(APP_FILES) do
@@ -286,9 +282,16 @@ local function installFiles()
   end
 
   if #rollbackErrors == 0 then
-    if startupStateWasCreated and fs.exists(STARTUP_STATE) then fs.delete(STARTUP_STATE) end
-    if startupBackupWasCreated and fs.exists(BACKUP_STARTUP) then fs.delete(BACKUP_STARTUP) end
-    error("Installation failed; previous files were restored: " .. tostring(installError), 0)
+    if not hadStartupState and fs.exists(STARTUP_STATE) then
+      attemptRollback("startup state", function() fs.delete(STARTUP_STATE) end)
+    end
+    if not hadStartupState and currentStartup ~= nil and fs.exists(BACKUP_STARTUP) then
+      attemptRollback("startup backup", function() fs.delete(BACKUP_STARTUP) end)
+    end
+
+    if #rollbackErrors == 0 then
+      error("Installation failed; previous files were restored: " .. tostring(installError), 0)
+    end
   end
 
   error("Installation failed: " .. tostring(installError)

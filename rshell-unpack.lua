@@ -163,14 +163,89 @@ local function unpackArchive(archivePath, destination)
   end
 
   ensure(destination)
+
+  local previousDir = fs.combine(stage, "previous")
+  ensure(previousDir)
+  local hadFiles = {}
+
+  -- Back up the complete destination set before replacing the first file.
   for _, name in ipairs(files) do
     local target = fs.combine(destination, name)
-    if fs.exists(target) then fs.delete(target) end
-    fs.move(fs.combine(stage, name), target)
-    print("Extracted " .. name)
+    local backup = fs.combine(previousDir, name)
+    hadFiles[name] = fs.exists(target)
+
+    if hadFiles[name] then
+      if fs.isDir(target) then
+        error("Cannot replace a directory with an archive file: " .. target, 0)
+      end
+
+      ensure(fs.getDir(backup))
+      local copied, copyError = pcall(fs.copy, target, backup)
+      if not copied or not fs.exists(backup) or fs.isDir(backup) then
+        error("Cannot preserve existing file " .. target .. ": "
+          .. tostring(copyError or "backup was not created"), 0)
+      end
+    end
   end
 
-  if fs.exists(stage) then fs.delete(stage) end
+  local installed, installError = pcall(function()
+    for _, name in ipairs(files) do
+      local staged = fs.combine(stage, name)
+      local target = fs.combine(destination, name)
+
+      if not fs.exists(staged) or fs.isDir(staged) then
+        error("Staged archive file is missing: " .. name, 0)
+      end
+
+      if fs.exists(target) then fs.delete(target) end
+      ensure(fs.getDir(target))
+      fs.move(staged, target)
+
+      if not fs.exists(target) or fs.isDir(target) then
+        error("Archive file was not installed: " .. name, 0)
+      end
+      print("Extracted " .. name)
+    end
+  end)
+
+  if not installed then
+    local rollbackErrors = {}
+    for index = #files, 1, -1 do
+      local name = files[index]
+      local target = fs.combine(destination, name)
+      local backup = fs.combine(previousDir, name)
+      local restored, restoreError = pcall(function()
+        if fs.exists(target) then fs.delete(target) end
+        if hadFiles[name] then
+          if not fs.exists(backup) or fs.isDir(backup) then
+            error("preserved copy is missing: " .. backup, 0)
+          end
+          ensure(fs.getDir(target))
+          fs.move(backup, target)
+          if not fs.exists(target) then error("restore did not create " .. target, 0) end
+        end
+      end)
+      if not restored then
+        rollbackErrors[#rollbackErrors + 1] = name .. ": " .. tostring(restoreError)
+      end
+    end
+
+    if #rollbackErrors == 0 then
+      if fs.exists(stage) then fs.delete(stage) end
+      error("Extraction failed; previous files were restored: " .. tostring(installError), 0)
+    end
+
+    error("Extraction failed: " .. tostring(installError)
+      .. "; rollback incomplete. Recovery files remain at " .. previousDir
+      .. ". " .. table.concat(rollbackErrors, "; "), 0)
+  end
+
+  if fs.exists(stage) then
+    local cleaned, cleanupError = pcall(fs.delete, stage)
+    if not cleaned then
+      printError("Could not remove extraction staging files: " .. tostring(cleanupError))
+    end
+  end
   print("Radiance Shell files extracted to " .. destination)
 end
 
