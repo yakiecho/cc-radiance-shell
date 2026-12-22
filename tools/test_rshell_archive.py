@@ -60,11 +60,23 @@ class TinyArcTests(unittest.TestCase):
             "core/stream_commands.lua",
         }
 
+        installer_match = re.search(r'APP_FILES\\s*=\\s*\\{([^}]*)\\}', installer, re.S)
+        unpacker_allowed_match = re.search(r'local allowed\\s*=\\s*\\{([^}]*)\\}', unpacker, re.S)
+        unpacker_files_match = re.search(r'local files\\s*=\\s*\\{([^}]*)\\}', unpacker, re.S)
+
+        self.assertIsNotNone(installer_match, "Installer APP_FILES list not found")
+        self.assertIsNotNone(unpacker_allowed_match, "Unpacker allowlist not found")
+        self.assertIsNotNone(unpacker_files_match, "Unpacker extraction list not found")
+
+        installer_files = set(re.findall(r'"([^"]+)"', installer_match.group(1)))
+        unpacker_allowed = set(re.findall(r'\\["([^"]+)"\\]\\s*=\\s*true', unpacker_allowed_match.group(1)))
+        unpacker_files = set(re.findall(r'"([^"]+)"', unpacker_files_match.group(1)))
+
         for name in required:
             self.assertIn(name, ARCHIVE.SOURCE_FILES)
-            self.assertIn('"' + name + '"', installer)
-            self.assertIn('["' + name + '"] = true', unpacker)
-            self.assertIn('"' + name + '"', unpacker)
+            self.assertIn(name, installer_files)
+            self.assertIn(name, unpacker_allowed)
+            self.assertIn(name, unpacker_files)
 
 
 if __name__ == "__main__":
