@@ -3362,6 +3362,16 @@ command("env", "Show environment variables", function()
   for _, key in ipairs(names) do print(key .. "=" .. getShellVariable(key)) end
 end)
 
+local function normalizeExitStatus(value)
+  if type(value) ~= "number" then
+    return value == false and 1 or 0
+  end
+  if value ~= value or value == math.huge or value == -math.huge then
+    return 1
+  end
+  return math.floor(value) % 256
+end
+
 local function executeSimpleRaw(node)
   local args, assignments = {}, {}
   local index = 1
@@ -3467,7 +3477,7 @@ local function executeSimpleRaw(node)
   end
 
   restoreAssignments()
-  return status, flow
+  return normalizeExitStatus(status), flow
 end
 
 local function executeSimple(node)
@@ -4772,6 +4782,7 @@ local function createSelfTestApi()
     os = os,
     disk = disk,
     commands = commands,
+    normalizeExitStatus = normalizeExitStatus,
     clipboardPath = CLIPBOARD,
     diskSides = diskSides,
     readFile = readFile,

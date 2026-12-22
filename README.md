@@ -119,7 +119,7 @@ The following constructs are supported:
 - Positional parameters: `$0`, `$1`, `$#`, `$@`, and `$*`.
 - Exit status: `$?`; the `test` and `[` commands (supporting string, numeric, and file checks).
 - Output redirection: `>` (create a file or clear an existing one) and `>>` (append data to the end of a file).
-- Exit status: `0` means success, `1` means command failure, and `2` means invalid usage. The previous status is available through `$?`.
+- Exit status: command results are normalized to the range `0..255`. The previous status is available through `$?`.
 
 ```sh
 help > somefile.txt

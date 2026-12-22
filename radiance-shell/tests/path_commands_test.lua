@@ -95,6 +95,8 @@ local function run()
   status = invoke("tree", "missing")
   assert(status == 1)
 
+  status, value = invoke("du", "a.txt")
+  assert(status == 0 and value:find("4", 1, true) and value:find("a.txt", 1, true))
   status, value = invoke("du", "-h", ".")
   assert(status == 0 and value:find("12 B", 1, true) and value:find("/sandbox", 1, true))
   status, value = invoke("du", "-a", "-s", "sub")
