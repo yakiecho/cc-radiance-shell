@@ -2515,7 +2515,9 @@ command("wc", "Count lines, words and bytes", function(args)
   for i = 2, #args do
     local path = shell.resolve(args[i])
     local value = path and readFile(path)
-    if value == nil then out(colors.red, "Cannot read: " .. args[i]); failed = true
+    if value == nil then
+      out(colors.red, "Cannot read: " .. args[i])
+      failed = true
     else
       local _, lineCount = value:gsub("\n", "")
       local wordCount = 0
