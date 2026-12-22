@@ -108,6 +108,8 @@ local function decodeArchive(raw)
     ["init.lua"] = true,
     ["rshell.lua"] = true,
     ["archive/tinyarc.lua"] = true,
+    ["core/file_io.lua"] = true,
+    ["core/output_capture.lua"] = true,
     ["core/output_capture.lua"] = true,
     ["core/parser.lua"] = true,
     ["core/links.lua"] = true,
