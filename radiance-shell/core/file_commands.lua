@@ -400,11 +400,14 @@ local function mv(args)
           failed = true
         else
           local backup
+          local linkSnapshot = snapshotLinks()
           local canMove = true
           if fs.exists(target) then
             backup = uniqueCopyPath(target, "mv-backup")
             local backupOk, backupError = pcall(fs.move, target, backup)
-            if not backupOk then
+            if not backupOk or not fs.exists(backup) or fs.exists(target) then
+              if fs.exists(backup) and not fs.exists(target) then pcall(fs.move, backup, target) end
+              pcall(restoreLinks, linkSnapshot)
               out(colors.red, "mv: cannot preserve destination " .. target .. ": " .. tostring(backupError))
               failed = true
               canMove = false
@@ -459,7 +462,14 @@ end
 
 local function ln(args)
   local index = args[2] == "-s" and 3 or 2
-  if not args[index + 1] then usage("ln [-s] <target> <link>"); return 2 end
+  if not args[index] or not args[index + 1] or args[index + 2] then
+    usage("ln [-s] <target> <link>")
+    return 2
+  end
+  if index == 2 and tostring(args[2]):sub(1, 1) == "-" then
+    usage("ln [-s] <target> <link>")
+    return 2
+  end
   local target, link = rawShellPath(args[index]), rawShellPath(args[index + 1])
   if isProtectedPath(link) then
     out(colors.red, "ln: refusing to create a link in a protected path")
@@ -477,14 +487,35 @@ local function ln(args)
   local resolvedTarget = resolveLinkTarget(target, link)
   if not resolvedTarget then out(colors.red, "ln: link cycle"); return 1 end
   if fs.exists(resolvedTarget) and fs.isDir(resolvedTarget) then
-    fs.makeDir(link)
+    local ok, err = pcall(fs.makeDir, link)
+    if not ok or not fs.exists(link) or not fs.isDir(link) then
+      out(colors.red, "ln: could not create directory link: " .. tostring(err or "creation failed"))
+      return 1
+    end
   else
-    local handle, err = fs.open(link, "w")
-    if not handle then out(colors.red, "ln: " .. tostring(err)); return 1 end
-    handle.close()
+    local opened, handle, err = pcall(fs.open, link, "w")
+    if not opened or not handle then
+      out(colors.red, "ln: " .. tostring(opened and err or handle))
+      return 1
+    end
+    local closed, closeError = pcall(handle.close)
+    if not closed then
+      pcall(fs.delete, link)
+      out(colors.red, "ln: could not close link marker: " .. tostring(closeError))
+      return 1
+    end
+    if not fs.exists(link) or fs.isDir(link) then
+      out(colors.red, "ln: link marker was not created")
+      return 1
+    end
   end
   links[link] = resolvedTarget
-  saveLinks()
+  if not saveLinks() then
+    links[link] = nil
+    pcall(fs.delete, link)
+    out(colors.red, "ln: could not save link metadata")
+    return 1
+  end
   return 0
 end
 

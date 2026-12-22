@@ -50,12 +50,13 @@ function fs.makeDir(p) p=norm(p); if fs.exists(p) then error("exists") end; if n
 function fs.delete(p) p=norm(p); if not fs.exists(p) then error("missing") end; remove(p) end
 function fs.copy(a,b) a,b=norm(a),norm(b); if not fs.exists(a) or fs.exists(b) then error("copy path error") end; clone(a,b) end
 function fs.move(a,b) a,b=norm(a),norm(b); if not fs.exists(a) or fs.exists(b) then error("move path error") end
-  clone(a,b); remove(a)
-  local moved={}
+  local moved, targets = {}, {}
   for link,target in pairs(links) do
-    if link==a or within(link,a) then moved[b..link:sub(#a+1)]=target; links[link]=nil
-    elseif target==a or within(target,a) then links[link]=b..target:sub(#a+1) end
+    if link==a or within(link,a) then moved[b..link:sub(#a+1)]=target
+    elseif target==a or within(target,a) then targets[link]=b..target:sub(#a+1) end
   end
+  clone(a,b); remove(a)
+  for link,target in pairs(targets) do links[link]=target end
   for link,target in pairs(moved) do links[link]=target end
 end
 function fs.open(p,mode) p=norm(p); if mode~="w" or not fs.exists(parent(p)) then return nil,"cannot open" end
