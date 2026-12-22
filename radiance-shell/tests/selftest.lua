@@ -1122,22 +1122,33 @@ print("local-module-loaded")
     failed = failed + 1
     details[#details + 1] = "[FAIL] test fixture setup :: " .. tostring(setupError)
   else
-    filesystemTests()
-    storageTests()
-    utilityTests()
-    textTests()
-    applicationTests()
-    shellLanguageTests()
-    runRecords()
+    local suiteOk, suiteError = pcall(function()
+      filesystemTests()
+      storageTests()
+      utilityTests()
+      textTests()
+      applicationTests()
+      shellLanguageTests()
+      runRecords()
+    end)
+    if not suiteOk then
+      failed = failed + 1
+      details[#details + 1] = "[FAIL] test suite execution :: " .. tostring(suiteError)
+    end
   end
 
   local cleanupOk, cleanupError = pcall(function()
     if testRoot and fs.exists(testRoot) then fs.delete(testRoot) end
   end)
-  api.restore(sandbox)
   if not cleanupOk then
     failed = failed + 1
     details[#details + 1] = "[FAIL] test cleanup :: " .. tostring(cleanupError)
+  end
+
+  local restoreOk, restoreError = pcall(api.restore, sandbox)
+  if not restoreOk then
+    failed = failed + 1
+    details[#details + 1] = "[FAIL] shell state restore :: " .. tostring(restoreError)
   end
 
   local summary = ("Radiance Shell %s self-test | %d passed, %d failed, %d skipped")
