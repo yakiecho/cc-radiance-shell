@@ -48,6 +48,8 @@ jobs:
           luac5.2 -p radiance-shell/core/completion.lua
           luac5.2 -p radiance-shell/core/storage.lua
           luac5.2 -p radiance-shell/core/file_utils.lua
+          luac5.2 -p radiance-shell/core/arithmetic.lua
+          luac5.2 -p radiance-shell/tests/arithmetic_test.lua
           luac5.2 -p radiance-shell/tests/file_utils_test.lua
           luac5.2 -p radiance-shell/tests/links_test.lua
           luac5.2 -p radiance-shell/tests/storage_test.lua
@@ -63,6 +65,7 @@ jobs:
           lua5.2 radiance-shell/tests/completion_test.lua
           lua5.2 radiance-shell/tests/storage_test.lua
           lua5.2 radiance-shell/tests/file_utils_test.lua
+          lua5.2 radiance-shell/tests/arithmetic_test.lua
           lua5.2 radiance-shell/tests/links_test.lua
 
       - name: Set up Python

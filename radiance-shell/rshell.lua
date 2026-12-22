@@ -3080,38 +3080,13 @@ getShellVariable = function(name)
   return ""
 end
 
-local function evaluateArithmetic(expression)
-  expression = expression:gsub("%%(.-)%%", function(name)
-    return tostring(tonumber(getShellVariable(name)) or 0)
-  end)
-  expression = expression:gsub("%$([%a_][%w_]*)", function(name)
-    return tostring(tonumber(getShellVariable(name)) or 0)
-  end)
-
-  local safeMath = {
-    abs = math.abs, ceil = math.ceil, floor = math.floor,
-    max = math.max, min = math.min, sqrt = math.sqrt,
-    modf = math.modf
-  }
-  local arithmeticEnv = { math = safeMath }
-  for key, value in pairs(config.env) do
-    if key:match("^[%a_][%w_]*$") and tonumber(value) ~= nil then arithmeticEnv[key] = tonumber(value) end
+local ArithmeticModule = dofile(APP_DIR .. "/core/arithmetic.lua")
+local evaluateArithmetic = ArithmeticModule.new({
+  getShellVariable = getShellVariable,
+  getEnvironments = function()
+    return config.env, shellVariables, commandEnv
   end
-  for key, value in pairs(shellVariables) do
-    if key:match("^[%a_][%w_]*$") and tonumber(value) ~= nil then arithmeticEnv[key] = tonumber(value) end
-  end
-  for key, value in pairs(commandEnv) do
-    if key:match("^[%a_][%w_]*$") and tonumber(value) ~= nil then arithmeticEnv[key] = tonumber(value) end
-  end
-  local chunk, err = load("return (" .. expression .. ")", "=arithmetic", "t", arithmeticEnv)
-  if not chunk then error("Invalid arithmetic expression: " .. tostring(err), 0) end
-  local ok, value = pcall(chunk)
-  if not ok then error("Arithmetic error: " .. tostring(value), 0) end
-  if type(value) ~= "number" and type(value) ~= "boolean" then
-    error("Arithmetic expression must return a number or boolean.", 0)
-  end
-  return tostring(value)
-end
+})
 
 
 command("bc", "Evaluate an arithmetic expression", function(args)
