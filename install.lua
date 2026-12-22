@@ -1,7 +1,8 @@
 local VERSION = "5.5.0"
 local RAW = "https://raw.githubusercontent.com/yakiecho/cc-radiance-shell/"
-local ARCHIVE_URL = RAW .. "main/rshell.ta"
-local UNPACKER_URL = RAW .. "main/rshell-unpack.lua"
+local RELEASE_BRANCH = "alpha"
+local ARCHIVE_URL = RAW .. RELEASE_BRANCH .. "/rshell.ta"
+local UNPACKER_URL = RAW .. RELEASE_BRANCH .. "/rshell-unpack.lua"
 
 local APP_DIR = "/usr/lib/radiance-shell"
 local BACKUP_DIR = APP_DIR .. "/backup"

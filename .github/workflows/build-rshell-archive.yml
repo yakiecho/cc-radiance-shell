@@ -8,6 +8,9 @@ on:
     paths:
       - "radiance-shell/init.lua"
       - "radiance-shell/rshell.lua"
+      - "radiance-shell/archive/**"
+      - "rshell-unpack.lua"
+      - "install.lua"
       - "radiance-shell/tests/selftest.lua"
       - "tools/build_rshell_archive.py"
       - ".github/workflows/build-rshell-archive.yml"
