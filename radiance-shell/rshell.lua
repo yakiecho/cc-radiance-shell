@@ -2628,44 +2628,63 @@ end)
 
 command("stat", "Show detailed file or directory information", function(args)
   local path = requirePath(args, "stat <path>")
-  if not path then return end
-  if not fs.exists(path) then out(colors.red, "Path not found: " .. path); return end
+  if not path then return 2 end
+  if not fs.exists(path) then out(colors.red, "Path not found: " .. path); return 1 end
 
-  local isDir = fs.isDir(path)
-  local bytes, files, directories = 0, 0, 0
-  local function measure(dir)
-    local ok, entries = pcall(fs.list, dir)
-    if not ok then return end
+  local isDirectory = fs.isDir(path)
+  local bytes, fileCount, directoryCount = 0, 0, 0
+  local failed = false
+  local function measure(directory)
+    local ok, entries = pcall(fs.list, directory)
+    if not ok or type(entries) ~= "table" then
+      out(colors.red, "Cannot read directory: " .. directory)
+      failed = true
+      return
+    end
     for _, name in ipairs(entries) do
-      local child = fs.combine(dir, name)
+      local child = fs.combine(directory, name)
       if fs.isDir(child) then
-        directories = directories + 1
+        directoryCount = directoryCount + 1
         measure(child)
       else
-        files = files + 1
-        bytes = bytes + fs.getSize(child)
+        local sizeOk, size = pcall(fs.getSize, child)
+        if sizeOk and type(size) == "number" then
+          fileCount = fileCount + 1
+          bytes = bytes + size
+        else
+          out(colors.red, "Cannot read file size: " .. child)
+          failed = true
+        end
       end
     end
   end
 
-  if isDir then measure(path)
+  if isDirectory then
+    measure(path)
   else
-    bytes = fs.getSize(path)
-    files = 1
+    local sizeOk, size = pcall(fs.getSize, path)
+    if not sizeOk or type(size) ~= "number" then
+      out(colors.red, "Cannot read file size: " .. path)
+      return 1
+    end
+    bytes, fileCount = size, 1
   end
 
   print("  File: " .. path)
-  print("  Type: " .. (isDir and "directory" or "regular file"))
+  print("  Type: " .. (isDirectory and "directory" or "regular file"))
   print("  Size: " .. formatBytes(bytes, true) .. " (" .. bytes .. " bytes)")
-  if isDir then
-    print("  Entries: " .. (files + directories))
-    print("  Files: " .. files)
-    print("  Directories: " .. directories)
+  if isDirectory then
+    print("  Entries: " .. (fileCount + directoryCount))
+    print("  Files: " .. fileCount)
+    print("  Directories: " .. directoryCount)
   end
   local rawPath = rawShellPath(args[2])
   if links[rawPath] then print("  Link: " .. links[rawPath]) end
-  print("  Read-only: " .. tostring(fs.isReadOnly(path)))
-  print("  Drive: " .. tostring(fs.getDrive(path)))
+  local readOnlyOk, readOnly = pcall(fs.isReadOnly, path)
+  local driveOk, drive = pcall(fs.getDrive, path)
+  print("  Read-only: " .. (readOnlyOk and tostring(readOnly) or "unknown"))
+  print("  Drive: " .. (driveOk and tostring(drive) or "unknown"))
+  return failed and 1 or 0
 end)
 
 command("rmdir", "Remove an empty directory", function(args)
