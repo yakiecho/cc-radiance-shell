@@ -106,7 +106,8 @@ local function decodeArchive(raw)
 
   local allowed = {
     ["init.lua"] = true,
-    ["rshell.lua"] = true
+    ["rshell.lua"] = true,
+    ["archive/tinyarc.lua"] = true
   }
 
   for name, value in pairs(tree) do
@@ -139,7 +140,7 @@ local function unpackArchive(archivePath, destination)
   if fs.exists(stage) then fs.delete(stage) end
   ensure(stage)
 
-  local files = { "init.lua", "rshell.lua" }
+  local files = { "init.lua", "rshell.lua", "archive/tinyarc.lua" }
   for _, name in ipairs(files) do
     writeBinary(fs.combine(stage, name), tree[name])
   end
