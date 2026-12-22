@@ -159,6 +159,25 @@ return function(options)
       verify(contains(systemOutput, "protected"), "rm did not protect system directory descendants")
       local _, appOutput = invoke("rm", "-r", api.APP_DIR .. "/tests")
       verify(contains(appOutput, "protected"), "rm did not protect the installed shell tree")
+
+      writeFixture("remove-noop.txt", "keep this file")
+      local nativeDelete = api.fs.delete
+      api.fs.delete = function() end
+      local callOk, status = pcall(invoke, "rm", "remove-noop.txt")
+      api.fs.delete = nativeDelete
+      verify(callOk and status == 1 and fs.exists(path("remove-noop.txt")),
+        "rm accepted a filesystem delete that left the file in place")
+
+      writeFixture("unlink-noop-target.txt", "keep this target")
+      verify(invoke("ln", "-s", "unlink-noop-target.txt", "unlink-noop") == 0,
+        "unlink no-op test could not create a symbolic link")
+      api.fs.delete = function() end
+      local unlinkOk, unlinkStatus = pcall(invoke, "unlink", "unlink-noop")
+      api.fs.delete = nativeDelete
+      verify(unlinkOk and unlinkStatus == 1 and fs.exists(path("unlink-noop")),
+        "unlink accepted a filesystem delete that left the link in place")
+      verify(invoke("unlink", "unlink-noop") == 0,
+        "unlink no-op test could not clean up the link")
     end)
 
     addTest("rmdir empty-only behavior", "rmdir", function()

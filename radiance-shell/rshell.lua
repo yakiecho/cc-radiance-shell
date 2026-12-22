@@ -962,6 +962,9 @@ command("rm", "Remove files; use -r for directories and -f to ignore missing pat
       if not ok then
         out(colors.red, "rm: cannot remove '" .. name .. "': " .. tostring(err))
         failed = true
+      elseif fs.exists(rawPath) or links[rawPath] then
+        out(colors.red, "rm: cannot remove '" .. name .. "': link still exists")
+        failed = true
       elseif verbose then
         print("removed '" .. name .. "'")
       end
@@ -977,6 +980,9 @@ command("rm", "Remove files; use -r for directories and -f to ignore missing pat
       local ok, err = pcall(fs.delete, path)
       if not ok then
         out(colors.red, "rm: cannot remove '" .. name .. "': " .. tostring(err))
+        failed = true
+      elseif fs.exists(path) then
+        out(colors.red, "rm: cannot remove '" .. name .. "': path still exists")
         failed = true
       elseif verbose then
         print("removed '" .. name .. "'")
@@ -1419,6 +1425,9 @@ command("unlink", "Remove a symbolic link", function(args)
       end
       if not ok then
         out(colors.red, "unlink: cannot remove " .. args[i] .. ": " .. tostring(err))
+        failed = true
+      elseif fs.exists(path) or links[path] then
+        out(colors.red, "unlink: link still exists: " .. args[i])
         failed = true
       end
     end
