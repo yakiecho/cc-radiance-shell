@@ -288,6 +288,35 @@ return function(options)
         "mv did not replace an existing file")
       verify(readFixture("replace-target.txt") == "new", "mv replacement contents mismatch")
 
+      writeFixture("mv-link-target.txt", "old")
+      verify(invoke("ln", "-s", "mv-link-target.txt", "mv-link") == 0,
+        "mv link-target setup failed")
+      writeFixture("mv-link-source.txt", "replacement")
+      verify(invoke("mv", "mv-link-source.txt", "mv-link-target.txt") == 0,
+        "mv could not replace a linked target")
+      verify(shell.resolve("mv-link") == path("mv-link-target.txt")
+        and readFixture("mv-link-target.txt") == "replacement",
+        "mv replacement broke a symbolic link target")
+      verify(invoke("unlink", "mv-link") == 0, "mv link-target cleanup failed")
+
+      writeFixture("mv-rollback-source.txt", "new")
+      writeFixture("mv-rollback-target.txt", "old")
+      local nativeMove = api.fs.move
+      local failInstallOnce = true
+      api.fs.move = function(source, destination)
+        if destination == path("mv-rollback-target.txt") and failInstallOnce then
+          failInstallOnce = false
+          error("simulated move failure")
+        end
+        return nativeMove(source, destination)
+      end
+      local rollbackStatus = invoke("mv", "mv-rollback-source.txt", "mv-rollback-target.txt")
+      api.fs.move = nativeMove
+      verify(rollbackStatus == 1, "mv did not report an installation failure")
+      verify(readFixture("mv-rollback-target.txt") == "old"
+        and fs.exists(path("mv-rollback-source.txt")),
+        "mv did not preserve the old destination after a failed move")
+
       writeFixture("keep-source.txt", "source")
       writeFixture("keep-target.txt", "target")
       verify(invoke("mv", "-n", "keep-source.txt", "keep-target.txt") == 0,

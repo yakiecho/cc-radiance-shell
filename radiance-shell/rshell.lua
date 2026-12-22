@@ -1495,11 +1495,13 @@ command("mv", "Move files and directories", function(args)
           out(colors.red, "mv: destination already exists: " .. target)
           failed = true
         else
+          local backup
           local canMove = true
           if fs.exists(target) then
-            local deleteOk, deleteError = pcall(fs.delete, target)
-            if not deleteOk then
-              out(colors.red, "mv: cannot replace " .. target .. ": " .. tostring(deleteError))
+            backup = uniqueCopyPath(target, "mv-backup")
+            local backupOk, backupError = pcall(fs.move, target, backup)
+            if not backupOk then
+              out(colors.red, "mv: cannot preserve destination " .. target .. ": " .. tostring(backupError))
               failed = true
               canMove = false
             end
@@ -1508,10 +1510,32 @@ command("mv", "Move files and directories", function(args)
           if canMove then
             local moveOk, moveError = pcall(fs.move, sourcePath, target)
             if not moveOk then
-              out(colors.red, "mv: cannot move " .. sourceArg .. ": " .. tostring(moveError))
+              local restoreError
+              if backup then
+                local restored, err = pcall(fs.move, backup, target)
+                if not restored then restoreError = err end
+              end
+              out(colors.red, "mv: cannot move " .. sourceArg .. ": " .. tostring(moveError)
+                .. (restoreError and "; destination restore failed: " .. tostring(restoreError) or ""))
               failed = true
-            elseif verbose then
-              print(sourceArg .. " -> " .. target)
+            else
+              if backup then
+                local changedTargets = false
+                for linkName, targetPath in pairs(links) do
+                  if pathWithin(targetPath, backup) then
+                    links[linkName] = target .. targetPath:sub(#backup + 1)
+                    changedTargets = true
+                  end
+                end
+                if changedTargets then saveLinks() end
+
+                local removed, removeError = pcall(fs.delete, backup)
+                if not removed then
+                  out(colors.yellow, "mv: move completed, but temporary backup remains at "
+                    .. backup .. ": " .. tostring(removeError))
+                end
+              end
+              if verbose then print(sourceArg .. " -> " .. target) end
             end
           end
         end
