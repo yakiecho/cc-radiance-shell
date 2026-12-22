@@ -501,6 +501,50 @@ return function(options)
       verify(invoke("unset") == 2, "unset without an argument did not return usage status")
     end)
 
+    addTest("Unix status codes for file commands", nil, function()
+      writeFixture("status-lines.txt", "beta,2\nalpha,1\nbeta,2\n")
+      writeFixture("status-other.txt", "different\n")
+
+      verify(invoke("wc") == 2, "wc usage status mismatch")
+      verify(invoke("wc", "status-lines.txt") == 0, "wc success status mismatch")
+      verify(invoke("wc", "missing-status-file.txt") == 1, "wc read failure status mismatch")
+
+      verify(invoke("grep") == 2, "grep usage status mismatch")
+      verify(invoke("grep", "beta", "status-lines.txt") == 0, "grep match status mismatch")
+      verify(invoke("grep", "missing", "status-lines.txt") == 1, "grep no-match status mismatch")
+      verify(invoke("grep", "beta", "missing-status-file.txt") == 2, "grep read failure status mismatch")
+
+      verify(invoke("find", ".", "-type", "x") == 2, "find invalid type status mismatch")
+      verify(invoke("find", "missing-status-dir") == 1, "find missing path status mismatch")
+      verify(invoke("find", ".", "-type", "f") == 0, "find success status mismatch")
+
+      verify(invoke("stat") == 2, "stat usage status mismatch")
+      verify(invoke("stat", "missing-status-file.txt") == 1, "stat missing path status mismatch")
+      verify(invoke("stat", "status-lines.txt") == 0, "stat success status mismatch")
+
+      verify(invoke("sort") == 2, "sort usage status mismatch")
+      verify(invoke("sort", "missing-status-file.txt") == 1, "sort read failure status mismatch")
+      verify(invoke("sort", "status-lines.txt") == 0, "sort success status mismatch")
+
+      verify(invoke("uniq") == 2, "uniq usage status mismatch")
+      verify(invoke("uniq", "missing-status-file.txt") == 1, "uniq read failure status mismatch")
+      verify(invoke("uniq", "status-lines.txt") == 0, "uniq success status mismatch")
+
+      verify(invoke("cut") == 2, "cut usage status mismatch")
+      verify(invoke("cut", "-d", ",", "-f", "2", "missing-status-file.txt") == 1,
+        "cut read failure status mismatch")
+      verify(invoke("cut", "-d", ",", "-f", "2", "status-lines.txt") == 0,
+        "cut success status mismatch")
+
+      verify(invoke("diff") == 2, "diff usage status mismatch")
+      verify(invoke("diff", "status-lines.txt", "missing-status-file.txt") == 2,
+        "diff read failure status mismatch")
+      verify(invoke("diff", "status-lines.txt", "status-other.txt") == 1,
+        "diff difference status mismatch")
+      verify(invoke("diff", "status-lines.txt", "status-lines.txt") == 0,
+        "diff identical status mismatch")
+    end)
+
     addTest("sysinfo", "sysinfo", function() invoke("sysinfo") end, false)
     addTest("label query", "label", function() invoke("label") end, false)
     addTest("uptime", "uptime", function()
