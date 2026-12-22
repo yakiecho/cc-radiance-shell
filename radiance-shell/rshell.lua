@@ -3495,7 +3495,8 @@ local LineEditor = LineEditorModule.new({
   keys = keys,
   getClipboard = function() return clipboard end,
   getKillBuffer = function() return killBuffer end,
-  setKillBuffer = function(value) killBuffer = value end
+  setKillBuffer = function(value) killBuffer = value end,
+  maxInputLength = 65536
 })
 local insertLineText = LineEditor.insertLineText
 local removeLineSelection = LineEditor.removeLineSelection
@@ -3648,8 +3649,13 @@ readLineTerminal = function(replaceChar, commandHistory, completion, default, sy
   end
 
   local function insert(value)
-    local updated, position = insertLineText(input, cursor, inputSelection, value)
-    if updated ~= nil then update(updated, position) end
+    local updated, position, insertError = insertLineText(input, cursor, inputSelection, value)
+    if updated ~= nil then
+      update(updated, position)
+    elseif insertError then
+      out(colors.yellow, insertError)
+      render()
+    end
   end
 
   local function moveCursor(position, extend)

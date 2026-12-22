@@ -4,6 +4,8 @@ local function new(options)
   local getClipboard = assert(options.getClipboard, "line editor: getClipboard is required")
   local getKillBuffer = assert(options.getKillBuffer, "line editor: getKillBuffer is required")
   local setKillBuffer = assert(options.setKillBuffer, "line editor: setKillBuffer is required")
+  local maxInputLength = math.floor(tonumber(options.maxInputLength) or 65536)
+  assert(maxInputLength > 0, "line editor: maxInputLength must be positive")
 
   local function insertLineText(input, cursor, selection, value)
     if type(value) ~= "string" or value == "" then return nil end
@@ -12,6 +14,12 @@ local function new(options)
       first = math.min(selection.anchor, selection.finish)
       last = math.max(selection.anchor, selection.finish)
     end
+
+    local nextLength = #input - (last - first) + #value
+    if nextLength > maxInputLength then
+      return nil, cursor, "Input line exceeds the 64 KiB limit."
+    end
+
     return input:sub(1, first) .. value .. input:sub(last + 1), first + #value
   end
 
@@ -202,6 +210,7 @@ local function new(options)
   end
 
   return {
+    maxInputLength = maxInputLength,
     insertLineText = insertLineText,
     removeLineSelection = removeLineSelection,
     clampLineCursor = clampLineCursor,
