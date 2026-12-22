@@ -78,12 +78,27 @@ jobs:
 
       - name: Commit archive to alpha
         run: |
-          if git diff --quiet -- rshell.ta; then
-            echo "rshell.ta is already up to date."
-            exit 0
-          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add rshell.ta
-          git commit -m "Update"
-          git push origin HEAD:alpha
+
+          for attempt in 1 2 3 4 5; do
+            git fetch origin alpha
+            git reset --hard origin/alpha
+            python tools/build_rshell_archive.py
+
+            if git diff --quiet -- rshell.ta; then
+              echo "rshell.ta is already up to date."
+              exit 0
+            fi
+
+            git add rshell.ta
+            git commit -m "Update"
+            if git push origin HEAD:alpha; then
+              exit 0
+            fi
+
+            echo "Archive push raced with another alpha update (attempt $attempt). Retrying."
+          done
+
+          echo "Could not publish rshell.ta after five attempts."
+          exit 1
