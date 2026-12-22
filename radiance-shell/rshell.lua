@@ -178,6 +178,10 @@ local function out(color, value)
   print(value)
   reset()
 end
+
+if linkManager.recoveryError then
+  out(colors.red, "links: database recovery failed: " .. tostring(linkManager.recoveryError))
+end
 local function split(line)
   local args, word = {}, {}
   local quote

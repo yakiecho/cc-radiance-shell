@@ -44,9 +44,13 @@ function fs.isDir(path) return directories[normalize(path)] == true end
 function fs.makeDir(path) directories[normalize(path)] = true end
 function fs.open(path, mode)
   path = normalize(path)
+  if path == failOpenPath then return nil, "injected open failure" end
   if mode == "w" then
     return {
-      write = function(value) files[path] = tostring(value) end,
+      write = function(value)
+        if path == failWritePath then error("injected write failure") end
+        files[path] = tostring(value)
+      end,
       close = function() end
     }
   end
@@ -57,7 +61,7 @@ function fs.open(path, mode)
     close = function() end
   }
 end
-local failDelete
+local failDelete, failMove, failOpenPath, failWritePath
 function fs.delete(path)
   path = normalize(path)
   if path == failDelete then error("delete denied") end
@@ -69,6 +73,7 @@ function fs.delete(path)
 end
 function fs.move(source, destination)
   source, destination = normalize(source), normalize(destination)
+  if source == failMove then error("injected move failure") end
   if not fs.exists(source) then error("source missing") end
   if files[source] ~= nil then files[destination], files[source] = files[source], nil end
   if directories[source] then directories[destination], directories[source] = true, nil end
@@ -91,6 +96,9 @@ function fs.copy(source, destination)
   if files[source] == nil then error("source missing") end
   files[destination] = files[source]
 end
+
+local nativeFs = {}
+for name, value in pairs(fs) do nativeFs[name] = value end
 
 local saved = {}
 local serial = 0
@@ -164,6 +172,47 @@ check(not deleteOk and links["/work/fail-delete"] == "/work/source.txt",
   "failed native deletion removed link metadata")
 failDelete = nil
 
+-- Moving a directory must relocate both the symlink and its target.
+directories["/work/move-tree"] = true
+files["/work/move-tree/target.txt"] = "nested"
+files["/work/move-tree/link"] = ""
+links["/work/move-tree/link"] = "/work/move-tree/target.txt"
+check(manager.save(), "could not save links before moving a directory")
+fs.move("/work/move-tree", "/work/moved-tree")
+check(links["/work/moved-tree/link"] == "/work/moved-tree/target.txt",
+  "moving a directory did not relocate both link name and target")
+check(shell.resolve("moved-tree/link") == "/work/moved-tree/target.txt",
+  "relocated nested link no longer resolves")
+
+-- Metadata must roll back when the native filesystem move fails.
+directories["/work/fail-move"] = true
+files["/work/fail-move/item.txt"] = "item"
+links["/work/fail-move/link"] = "/work/source.txt"
+check(manager.save(), "could not save links before injected move failure")
+failMove = "/work/fail-move"
+local moveOk = pcall(fs.move, "/work/fail-move", "/work/fail-move-destination")
+failMove = nil
+check(not moveOk, "injected native move failure was ignored")
+check(links["/work/fail-move/link"] == "/work/source.txt"
+  and links["/work/fail-move-destination/link"] == nil,
+  "failed native move did not restore in-memory link names")
+
+-- A failed database write must keep the previous database and in-memory map.
+local savedDatabase = files["/work/links.db"]
+failOpenPath = "/work/links.db.tmp"
+local saveOk = manager.save({ ["/work/new-link"] = "/work/source.txt" })
+failOpenPath = nil
+check(saveOk == false, "database open failure was reported as success")
+check(files["/work/links.db"] == savedDatabase,
+  "database open failure changed the last valid database")
+
+failWritePath = "/work/links.db.tmp"
+local writeOk = manager.save({ ["/work/new-link"] = "/work/source.txt" })
+failWritePath = nil
+check(writeOk == false, "database write failure was reported as success")
+check(files["/work/links.db"] == savedDatabase,
+  "database write failure damaged the last valid database")
+
 local linkedFs = manager.makeLinkedFS()
 check(linkedFs.exists("/work/renamed") == true, "linked filesystem did not resolve link for exists")
 check(linkedFs.open("/work/renamed/sub", "r") == nil,
@@ -177,5 +226,24 @@ local restoredManager = module.new({
 check(restoredManager.links["/work/renamed"] == "/work/target"
   or restoredManager.links["/work/renamed"] == "/work/moved-target",
   "saved link database could not be loaded")
+
+-- On startup, a backup is restored when the primary database is missing.
+files["/work/links.db.bak"] = files["/work/links.db"]
+files["/work/links.db"] = nil
+local recoveryFs = {}
+for name, value in pairs(nativeFs) do recoveryFs[name] = value end
+local recoveredManager = module.new({
+  fs = recoveryFs,
+  shell = { dir = shell.dir, resolve = function(path) return fs.combine("/work", path) end },
+  path = "/work/links.db",
+  readFile = function(path) return files[path] end,
+  serialize = serialize,
+  unserialize = unserialize
+})
+check(recoveredManager.recoveryError == nil, "database backup recovery reported an error")
+check(files["/work/links.db"] ~= nil and files["/work/links.db.bak"] == nil,
+  "database backup was not restored")
+check(recoveredManager.links["/work/fail-move/link"] == "/work/source.txt",
+  "recovered database did not preserve rolled-back link metadata")
 
 print(("Link manager tests passed: %d"):format(passed))
