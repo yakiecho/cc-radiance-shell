@@ -43,8 +43,8 @@ Use `help` to view the list of commands, and `help <command>` to get help for a 
 | Left / Right | Switch between suggestions |
 | Ctrl+N | Go to the next suggestion |
 | Ctrl+P | Show or hide the suggestions panel |
-| PageUp / PageDown (Lua REPL) | Scroll REPL output backward / forward |
-| Mouse wheel (Lua REPL) | Scroll REPL output |
+| PageUp / PageDown | Scroll shell and Lua REPL output backward / forward |
+| Mouse wheel | Scroll shell and Lua REPL output |
 | Ctrl+Z | Force-stop the running program |
 
 In the command prompt, suggestions appear as soon as you start typing. There is also an additional panel on the right, which is hidden by default. Press **Ctrl+P** to show or hide it. If multiple suggestions are found for a command, the left and right arrow keys let you switch between them, while **Tab** selects the current suggestion. The selected option is also highlighted in gray, regardless of whether the panel is visible. The `[_]` indicator in the bottom-right corner of the screen shows the total number of available suggestions.
