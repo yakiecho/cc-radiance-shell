@@ -64,8 +64,17 @@ check(joined("mv -"):find("-n", 1, true) ~= nil
   and joined("mv -"):find("-v", 1, true) ~= nil, "mv option completion failed")
 check(joined("tail "):find("-n", 1, true) ~= nil
   and joined("tail "):find("file.txt", 1, true) ~= nil, "tail option/path completion failed")
-check(joined("tail -n "):find("file.txt", 1, true) == nil,
-  "tail suggested a file where a line count is expected")
+check(joined("tail -n "):find("file.txt", 1, true) == nil
+  and joined("tail -n "):find("10", 1, true) ~= nil,
+  "tail did not offer line counts instead of paths")
+check(joined("head -n "):find("5", 1, true) ~= nil
+  and joined("head -n "):find("file.txt", 1, true) == nil,
+  "head did not offer line counts instead of paths")
+check(joined("find . -type "):find("f", 1, true) ~= nil
+  and joined("find . -type "):find("d", 1, true) ~= nil,
+  "find did not complete -type values")
+check(joined("find . -maxdepth "):find("2", 1, true) ~= nil,
+  "find did not complete -maxdepth values")
 check(joined("tail -n 2 "):find("file.txt", 1, true) ~= nil,
   "tail did not complete its file argument")
 check(joined("grep pattern "):find("file.txt", 1, true) ~= nil,

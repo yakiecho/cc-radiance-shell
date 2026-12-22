@@ -139,7 +139,9 @@ local function new(options)
       if argIndex == 2 then
         add("-n")
         addPaths(false)
-      elseif tokens[argIndex - 1] ~= "-n" then
+      elseif tokens[argIndex - 1] == "-n" then
+        for _, count in ipairs({ "1", "5", "10", "20", "50", "100" }) do add(count) end
+      else
         addPaths(false)
       end
     elseif commandName == "grep" then
@@ -162,12 +164,12 @@ local function new(options)
       end
     elseif commandName == "find" then
       if argIndex == 2 then addPaths(true) end
-      if argIndex >= 2 then
-        add("-name"); add("-iname"); add("-type"); add("-maxdepth")
-      elseif tokens[argIndex - 1] == "-type" then
+      if tokens[argIndex - 1] == "-type" then
         add("f"); add("d")
       elseif tokens[argIndex - 1] == "-maxdepth" then
         add("1"); add("2"); add("3")
+      else
+        add("-name"); add("-iname"); add("-type"); add("-maxdepth")
       end
     elseif commandName == "test" or commandName == "[" then
       if argIndex == 2 then
