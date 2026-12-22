@@ -2563,135 +2563,66 @@ end)
 
 command("find", "Find files by name, type or depth", function(args)
   local root, namePattern, entryType, maxDepth = ".", nil, nil, math.huge
-  local i = 2
-  if args[i] and args[i]:sub(1, 1) ~= "-" then root = args[i]; i = i + 1 end
-  if args[i] and args[i]:sub(1, 1) ~= "-" then namePattern = args[i]; i = i + 1 end
+  local ignoreCase, index = false, 2
+  if args[index] and args[index]:sub(1, 1) ~= "-" then root = args[index]; index = index + 1 end
+  if args[index] and args[index]:sub(1, 1) ~= "-" then namePattern = args[index]; index = index + 1 end
 
-  while i <= #args do
-    local option = args[i]
+  while index <= #args do
+    local option = args[index]
     if option == "-name" or option == "-iname" then
-      namePattern = args[i + 1]
-      if not namePattern then usage("find [path] [-name|-iname pattern] [-type f|d] [-maxdepth n]"); return end
-      if option == "-iname" then namePattern = namePattern:lower(); args._ignoreCase = true end
-      i = i + 2
+      namePattern = args[index + 1]
+      if not namePattern then usage("find [path] [-name|-iname pattern] [-type f|d] [-maxdepth n]"); return 2 end
+      ignoreCase = option == "-iname"
+      index = index + 2
     elseif option == "-type" then
-      entryType = args[i + 1]
-      if entryType ~= "f" and entryType ~= "d" then usage("find [path] [-name|-iname pattern] [-type f|d] [-maxdepth n]"); return end
-      i = i + 2
+      entryType = args[index + 1]
+      if entryType ~= "f" and entryType ~= "d" then usage("find [path] [-name|-iname pattern] [-type f|d] [-maxdepth n]"); return 2 end
+      index = index + 2
     elseif option == "-maxdepth" then
-      maxDepth = tonumber(args[i + 1])
-      if not maxDepth or maxDepth < 0 then usage("find [path] [-name|-iname pattern] [-type f|d] [-maxdepth n]"); return end
-      i = i + 2
+      maxDepth = tonumber(args[index + 1])
+      if not maxDepth or maxDepth < 0 then usage("find [path] [-name|-iname pattern] [-type f|d] [-maxdepth n]"); return 2 end
+      index = index + 2
     else
       usage("find [path] [-name|-iname pattern] [-type f|d] [-maxdepth n]")
-      return
+      return 2
     end
   end
 
   local base = shell.resolve(root)
   if not base or not fs.exists(base) then
     out(colors.red, "Path not found: " .. root)
-    return
+    return 1
   end
-
-  local function matches(path, name, isDir)
-    if entryType == "f" and isDir then return false end
-    if entryType == "d" and not isDir then return false end
+  local function matches(name, isDirectory)
+    if entryType == "f" and isDirectory then return false end
+    if entryType == "d" and not isDirectory then return false end
     if not namePattern then return true end
-    return globMatch(name, namePattern, args._ignoreCase)
+    return globMatch(name, namePattern, ignoreCase)
   end
 
-  local function walk(dir, depth)
-    local ok, entries = pcall(fs.list, dir)
-    if not ok then out(colors.red, "Cannot read directory: " .. dir); return end
+  local failed = false
+  local function walk(directory, depth)
+    local ok, entries = pcall(fs.list, directory)
+    if not ok or type(entries) ~= "table" then
+      out(colors.red, "Cannot read directory: " .. directory)
+      failed = true
+      return
+    end
     table.sort(entries)
     for _, name in ipairs(entries) do
-      local path = fs.combine(dir, name)
-      local isDir = fs.isDir(path)
-      if matches(path, name, isDir) then print(path) end
-      if isDir and depth < maxDepth then walk(path, depth + 1) end
+      local path = fs.combine(directory, name)
+      local isDirectory = fs.isDir(path)
+      if matches(name, isDirectory) then print(path) end
+      if isDirectory and depth < maxDepth then walk(path, depth + 1) end
     end
   end
 
   if not fs.isDir(base) then
-    if matches(base, fs.getName(base), false) then print(base) end
-    return
+    if matches(fs.getName(base), false) then print(base) end
+    return 0
   end
-  if matches(base, fs.getName(base), true) then print(base) end
+  if matches(fs.getName(base), true) then print(base) end
   if maxDepth > 0 then walk(base, 1) end
-end)
-
-command("tree", "Display a directory tree", function(args)
-  local root = shell.resolve(args[2] or ".")
-  if not fs.exists(root) or not fs.isDir(root) then out(colors.red, "Directory not found."); return end
-  print(root)
-  local function walk(dir, prefix)
-    local entries = fs.list(dir)
-    table.sort(entries)
-    for i, name in ipairs(entries) do
-      local last = i == #entries
-      print(prefix .. (last and "\\-- " or "|-- ") .. name .. (fs.isDir(fs.combine(dir, name)) and "/" or ""))
-      if fs.isDir(fs.combine(dir, name)) then walk(fs.combine(dir, name), prefix .. (last and "    " or "|   ")) end
-    end
-  end
-  walk(root, "")
-end)
-
-command("du", "Estimate file and directory sizes", function(args)
-  local human, all, summary = false, false, false
-  local paths, i = {}, 2
-  while i <= #args do
-    local arg = args[i]
-    if arg == "-h" or arg == "--human-readable" then human = true
-    elseif arg == "-a" or arg == "--all" then all = true
-    elseif arg == "-s" or arg == "--summarize" then summary = true
-    elseif arg == "--" then
-      for j = i + 1, #args do paths[#paths + 1] = args[j] end
-      break
-    elseif arg:sub(1, 1) == "-" then
-      usage("du [-h] [-a] [-s] [path ...]")
-      return 2
-    else
-      paths[#paths + 1] = arg
-    end
-    i = i + 1
-  end
-
-  if #paths == 0 then paths[1] = "." end
-  local failed = false
-  local function size(path, depth)
-    if not fs.isDir(path) then
-      local bytes = fs.getSize(path)
-      if all or depth == 0 then print(formatBytes(bytes, human) .. "	" .. path) end
-      return bytes
-    end
-
-    local total = 0
-    local ok, entries = pcall(fs.list, path)
-    if not ok then
-      out(colors.red, "Cannot read directory: " .. path)
-      failed = true
-      return 0
-    end
-    table.sort(entries)
-    for _, name in ipairs(entries) do
-      total = total + size(fs.combine(path, name), depth + 1)
-    end
-    if not summary or depth == 0 then
-      print(formatBytes(total, human) .. "	" .. path)
-    end
-    return total
-  end
-
-  for _, item in ipairs(paths) do
-    local path = shell.resolve(item)
-    if not path or not fs.exists(path) then
-      out(colors.red, "Path not found: " .. item)
-      failed = true
-    else
-      size(path, 0)
-    end
-  end
   return failed and 1 or 0
 end)
 
