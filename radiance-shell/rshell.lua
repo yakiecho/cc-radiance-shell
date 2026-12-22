@@ -2760,60 +2760,69 @@ command("seq", "Print a sequence of integers", function(args)
 end)
 
 command("sort", "Sort lines in a text file", function(args)
-  if not args[2] then usage("sort <file>"); return end
+  if not args[2] or args[3] then usage("sort <file>"); return 2 end
   local lines = readLines(args[2])
-  if not lines then out(colors.red, "Cannot read file."); return end
+  if not lines then out(colors.red, "Cannot read file."); return 1 end
   table.sort(lines)
   for _, line in ipairs(lines) do print(line) end
+  return 0
 end)
 
 command("uniq", "Remove adjacent duplicate lines", function(args)
-  if not args[2] then usage("uniq <file>"); return end
+  if not args[2] or args[3] then usage("uniq <file>"); return 2 end
   local lines = readLines(args[2])
-  if not lines then out(colors.red, "Cannot read file."); return end
+  if not lines then out(colors.red, "Cannot read file."); return 1 end
   local previous
-  for _, line in ipairs(lines) do if line ~= previous then print(line); previous = line end end
+  for _, line in ipairs(lines) do
+    if line ~= previous then print(line); previous = line end
+  end
+  return 0
 end)
 
 command("cut", "Extract a delimited field from each line", function(args)
-  if args[2] ~= "-d" or not args[3] or args[4] ~= "-f" or not args[5] or not args[6] then
-    usage("cut -d <delimiter> -f <field-number> <file>"); return
+  if args[2] ~= "-d" or not args[3] or args[4] ~= "-f"
+    or not args[5] or not args[6] or args[7] then
+    usage("cut -d <delimiter> -f <field-number> <file>")
+    return 2
   end
   local delimiter, field, file = args[3], tonumber(args[5]), args[6]
-  if #delimiter ~= 1 or not field or field < 1 then usage("cut -d <char> -f <number> <file>"); return end
+  if #delimiter ~= 1 or not field or field < 1 or field % 1 ~= 0 then
+    usage("cut -d <char> -f <number> <file>")
+    return 2
+  end
   local lines = readLines(file)
-  if not lines then out(colors.red, "Cannot read file."); return end
+  if not lines then out(colors.red, "Cannot read file."); return 1 end
   for _, line in ipairs(lines) do
-    local index, start = 1, 1
+    local fieldIndex, start = 1, 1
     while true do
       local position = line:find(delimiter, start, true)
-      if index == field then
+      if fieldIndex == field then
         print(position and line:sub(start, position - 1) or line:sub(start))
         break
       end
       if not position then break end
       start = position + #delimiter
-      index = index + 1
+      fieldIndex = fieldIndex + 1
     end
   end
+  return 0
 end)
 
 command("diff", "Compare two text files", function(args)
-  if not args[3] then usage("diff <file1> <file2>"); return end
+  if not args[3] or args[4] then usage("diff <file1> <file2>"); return 2 end
   local left, right = readLines(args[2]), readLines(args[3])
-  if not left or not right then out(colors.red, "Unable to read one of the files."); return end
-  local count = math.max(#left, #right)
-  local changes = 0
-  for i = 1, count do
-    if left[i] ~= right[i] then
-      if left[i] then out(colors.red, "- " .. left[i]) end
-      if right[i] then out(colors.green, "+ " .. right[i]) end
-      changes = changes + 1
+  if not left or not right then out(colors.red, "Unable to read one of the files."); return 2 end
+  local count, changed = math.max(#left, #right), false
+  for index = 1, count do
+    if left[index] ~= right[index] then
+      if left[index] then out(colors.red, "- " .. left[index]) end
+      if right[index] then out(colors.green, "+ " .. right[index]) end
+      changed = true
     end
   end
-  if changes == 0 then print("Files are identical.") end
+  if not changed then print("Files are identical.") end
+  return changed and 1 or 0
 end)
-
 
 command("comm", "Compare two sorted files", function(args)
   local suppress = { [1] = false, [2] = false, [3] = false }
