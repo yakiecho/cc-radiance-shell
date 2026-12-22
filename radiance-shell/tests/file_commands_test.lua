@@ -81,6 +81,8 @@ local function run(name,...)
 end
 assert(run("rm")==2 and run("rm","missing")==1 and run("rm","-f","missing")==0)
 assert(run("rm","/")==1 and run("rm","src")==1)
+assert(run("rm","-R","src")==0 and not fs.exists("/sandbox/src"))
+nodes["/sandbox/src"]={dir=true}; nodes["/sandbox/src/file.txt"]={data="source"}
 assert(run("rm","-r","src")==0 and not fs.exists("/sandbox/src"))
 nodes["/sandbox/src"]={dir=true}; nodes["/sandbox/src/sub"]={dir=true}; nodes["/sandbox/src/file.txt"]={data="source"}
 nodes["/sandbox/src/sub/child.txt"]={data="child"}

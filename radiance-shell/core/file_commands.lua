@@ -166,15 +166,15 @@ local function rm(args)
       elseif value == "--verbose" then
         verbose = true
       elseif value:sub(1, 2) == "--" then
-        usage("rm [-r] [-f] [-v] [--] <path>...")
+        usage("rm [-rR] [-f] [-v] [--] <path>...")
         return 2
       else
         for flag in value:sub(2):gmatch(".") do
-          if flag == "r" then recursive = true
+          if flag == "r" or flag == "R" then recursive = true
           elseif flag == "f" then force = true
           elseif flag == "v" then verbose = true
           else
-            usage("rm [-r] [-f] [-v] [--] <path>...")
+            usage("rm [-rR] [-f] [-v] [--] <path>...")
             return 2
           end
         end
@@ -185,7 +185,7 @@ local function rm(args)
   end
 
   if #paths == 0 then
-    usage("rm [-r] [-f] [-v] [--] <path>...")
+    usage("rm [-rR] [-f] [-v] [--] <path>...")
     return 2
   end
 
