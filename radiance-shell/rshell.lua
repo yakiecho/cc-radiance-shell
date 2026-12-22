@@ -3547,11 +3547,40 @@ readLineTerminal = function(replaceChar, commandHistory, completion, default, sy
 
   local scrollOffset, scrollDirty = 0, true
 
+  local function scrollbackEnd()
+    return syntax == "shell" and #scrollback or math.max(0, #scrollback - 1)
+  end
+
   local function render()
+    if syntax == "shell" and scrollPrompt then
+      local screenWidth, screenHeight = term.getSize()
+      local contentHeight = math.max(0, screenHeight - 1)
+      local maxOffset = math.max(0, scrollbackEnd() - contentHeight)
+      scrollOffset = math.max(0, math.min(maxOffset, scrollOffset))
+
+      local candidateList = #suggestions > 0 and suggestions or nil
+      drawScrollback(
+        scrollOffset, scrollPrompt, input, cursor,
+        candidateList, suggestionIndex, selection, inputSelection
+      )
+
+      local counter = "[" .. tostring(candidateList and #candidateList or 0) .. "]"
+      if #counter >= screenWidth then
+        counter = screenWidth > 1 and tostring(candidateList and #candidateList or 0):sub(-(screenWidth - 1)) or ""
+      end
+      local promptWidth = math.min(#scrollPrompt, math.max(0, screenWidth - #counter - 1))
+      local available = math.max(0, screenWidth - #counter - promptWidth - 1)
+      startX = promptWidth + 1
+      startY = screenHeight
+      width = screenWidth
+      inputScroll = math.max(0, cursor - available + 1)
+      return
+    end
+
     if syntax == "lua" and scrollPrompt then
       local screenWidth, screenHeight = term.getSize()
       local contentHeight = math.max(1, screenHeight - 1)
-      local historyEnd = math.max(0, #scrollback - 1)
+      local historyEnd = scrollbackEnd()
       local maxOffset = math.max(0, historyEnd - contentHeight)
       scrollOffset = math.max(0, math.min(maxOffset, scrollOffset))
 
@@ -3618,7 +3647,7 @@ readLineTerminal = function(replaceChar, commandHistory, completion, default, sy
   end
 
   local function update(value, position)
-    if syntax == "lua" and scrollPrompt and scrollOffset > 0 then
+    if scrollPrompt and scrollOffset > 0 then
       scrollOffset = 0
       scrollDirty = true
     end
@@ -3664,7 +3693,7 @@ readLineTerminal = function(replaceChar, commandHistory, completion, default, sy
     local _, screenHeight = term.getSize()
     local contentHeight = math.max(1, screenHeight - 1)
     if row < 1 or row > contentHeight then return nil end
-    local historyEnd = math.max(0, #scrollback - 1)
+    local historyEnd = scrollbackEnd()
     local last = math.max(0, historyEnd - scrollOffset)
     local first = math.max(1, last - contentHeight + 1)
     local lineIndex = first + row - 1
@@ -3735,7 +3764,10 @@ readLineTerminal = function(replaceChar, commandHistory, completion, default, sy
         end
       end,
       previousSuggestion = function()
-        if #suggestions > 0 then
+        if syntax == "shell" then
+          suggestionPanelVisible = not suggestionPanelVisible
+          render()
+        elseif #suggestions > 0 then
           suggestionIndex = (suggestionIndex - 2) % #suggestions + 1
           render()
         end
@@ -3748,7 +3780,7 @@ readLineTerminal = function(replaceChar, commandHistory, completion, default, sy
 
   while true do
     local event, eventValue, mouseX, mouseY = os.pullEvent()
-    if event == "mouse_click" and syntax == "lua" and scrollPrompt and (eventValue == 1 or eventValue == 2) then
+    if event == "mouse_click" and scrollPrompt and (eventValue == 1 or eventValue == 2) then
       if mouseY == startY and mouseX >= startX and mouseX <= width then
         if eventValue == 1 then
           local position = inputPositionAt(mouseX)
@@ -3782,11 +3814,14 @@ readLineTerminal = function(replaceChar, commandHistory, completion, default, sy
             end
             setClipboard(table.concat(chunks))
             killBuffer = clipboard
+            if syntax == "shell" then
+              out(colors.lime, "Console line copied. Use Ctrl+Y, Ctrl+Shift+V or clip.")
+            end
           end
           render()
         end
       end
-    elseif event == "mouse_drag" and syntax == "lua" and scrollPrompt and eventValue == 1 then
+    elseif event == "mouse_drag" and scrollPrompt and eventValue == 1 then
       if draggingInput and mouseY == startY then
         local position = inputPositionAt(mouseX)
         if not inputSelection then inputSelection = { anchor = cursor, finish = position }
@@ -3807,17 +3842,17 @@ readLineTerminal = function(replaceChar, commandHistory, completion, default, sy
           render()
         end
       end
-    elseif event == "mouse_up" and syntax == "lua" and scrollPrompt and eventValue == 1 then
+    elseif event == "mouse_up" and scrollPrompt and eventValue == 1 then
       draggingInput = false
       draggingScrollback = false
-    elseif event == "mouse_scroll" and syntax == "lua" and scrollPrompt then
+    elseif event == "mouse_scroll" and scrollPrompt then
       local _, screenHeight = term.getSize()
       local contentHeight = math.max(1, screenHeight - 1)
-      local maxOffset = math.max(0, #scrollback - 1 - contentHeight)
+      local maxOffset = math.max(0, scrollbackEnd() - contentHeight)
       scrollOffset = math.max(0, math.min(maxOffset, scrollOffset - eventValue * 3))
       scrollDirty = true
       render()
-    elseif event == "term_resize" and syntax == "lua" and scrollPrompt then
+    elseif event == "term_resize" and scrollPrompt then
       scrollDirty = true
       render()
     elseif event == "char" or event == "paste" or event == "key_up" then
@@ -3826,14 +3861,14 @@ readLineTerminal = function(replaceChar, commandHistory, completion, default, sy
     elseif event == "key" then
       ctrlDown, altDown, shiftDown, suppressAltChar =
         handleLineEditorInputEvent(event, eventValue, ctrlDown, altDown, shiftDown, suppressAltChar, insert)
-      if syntax == "lua" and scrollPrompt and eventValue == keys.pageUp then
+      if scrollPrompt and eventValue == keys.pageUp then
         local _, screenHeight = term.getSize()
         local contentHeight = math.max(1, screenHeight - 1)
-        local maxOffset = math.max(0, #scrollback - 1 - contentHeight)
+        local maxOffset = math.max(0, scrollbackEnd() - contentHeight)
         scrollOffset = math.min(maxOffset, scrollOffset + math.max(1, contentHeight - 1))
         scrollDirty = true
         render()
-      elseif syntax == "lua" and scrollPrompt and eventValue == keys.pageDown then
+      elseif scrollPrompt and eventValue == keys.pageDown then
         local _, screenHeight = term.getSize()
         local contentHeight = math.max(1, screenHeight - 1)
         scrollOffset = math.max(0, scrollOffset - math.max(1, contentHeight - 1))
@@ -3850,18 +3885,22 @@ readLineTerminal = function(replaceChar, commandHistory, completion, default, sy
             { moveCursor = moveCursor, insert = insert, redraw = render }
           )
         elseif not handled and eventValue == keys.enter then
-          if syntax == "lua" and scrollPrompt and scrollOffset > 0 then
+          if scrollPrompt and scrollOffset > 0 then
             scrollOffset = 0
             scrollDirty = true
             render()
           end
           term.setCursorBlink(false)
-          term.setCursorPos(math.min(width, startX + math.min(cursor, math.max(0, width - startX))), startY)
           if syntax == "lua" and scrollPrompt then
+            term.setCursorPos(math.min(width, startX + math.min(cursor, math.max(0, width - startX))), startY)
             if input ~= "" then
               rememberOutput(scrollPrompt, colors.purple, colors.black)
               rememberOutput(input:gsub("\n", " ") .. "\n", colors.white, colors.black)
             end
+          elseif syntax == "shell" and scrollPrompt then
+            rememberOutput(scrollPrompt, colors.lime, colors.black)
+            rememberOutput(input, colors.white, colors.black)
+            print()
           else
             print()
           end
@@ -3889,190 +3928,8 @@ _G.read = function(replaceChar, commandHistory, completion, default)
 end
 
 local function readCommandLine(promptText, commandHistory, completion)
-  local input, cursor, historyIndex, offset = "", 0, #commandHistory + 1, 0
-  local _, screenHeight = term.getSize()
-  local suggestions, selection = nil, nil
-  local inputSelection
-  local suppressAltChar
-  local suggestionIndex = 1
-
-  local function refreshSuggestions()
-    local options = getLineSuggestions(completion, input)
-    suggestions = #options > 0 and options or nil
-    suggestionIndex = 1
-  end
-
-  local function redraw()
-    drawScrollback(offset, promptText, input, cursor, suggestions, suggestionIndex, selection, inputSelection)
-  end
-
-  local function update(value, position)
-    input = value
-    cursor = position == nil and #input or clampLineCursor(input, position)
-    inputSelection = nil
-    offset = 0
-    refreshSuggestions()
-    redraw()
-  end
-
-  local function insert(value)
-    local updated, position = insertLineText(input, cursor, inputSelection, value)
-    if updated ~= nil then update(updated, position) end
-  end
-
-  local function moveCursor(position, extend)
-    position = clampLineCursor(input, position)
-    if extend then
-      cursor, inputSelection = extendLineSelection(cursor, inputSelection, position, function()
-        selection = nil
-      end, redraw)
-    else
-      inputSelection = nil
-      update(input, position)
-    end
-  end
-
-  local function removeInputSelection()
-    local updated, position = removeLineSelection(input, inputSelection)
-    if updated == nil then inputSelection = nil; return false end
-    update(updated, position)
-    return true
-  end
-
-  local function copySelection()
-    local selected = getInputSelectionText(input, inputSelection)
-      or getScrollbackSelectionText(selection)
-    if not selected then return false end
-    setClipboard(selected)
-    killBuffer = clipboard
-    return true
-  end
-
-  refreshSuggestions()
-  redraw()
-
-  local ctrlDown, altDown, shiftDown = false, false, false
-  local function handleCommonKey(key)
-    return handleCommonLineEditorKey(key, ctrlDown, altDown, shiftDown, {
-      input = input,
-      cursor = cursor,
-      update = update,
-      insert = insert,
-      moveCursor = moveCursor,
-      removeSelection = removeInputSelection,
-      copySelection = copySelection,
-      redraw = redraw,
-      setSuppressAltChar = function(value) suppressAltChar = value end,
-      historyUp = function()
-        if historyIndex > 1 then
-          historyIndex = historyIndex - 1
-          update(commandHistory[historyIndex] or "")
-        end
-      end,
-      historyDown = function()
-        if historyIndex < #commandHistory then
-          historyIndex = historyIndex + 1
-        else
-          historyIndex = #commandHistory + 1
-        end
-        update(commandHistory[historyIndex] or "")
-      end,
-      acceptSuggestion = function()
-        if suggestions then insert(suggestions[suggestionIndex]) end
-      end,
-      nextSuggestion = function()
-        if suggestions then
-          suggestionIndex = suggestionIndex % #suggestions + 1
-          redraw()
-        end
-      end,
-      previousSuggestion = function()
-        suggestionPanelVisible = not suggestionPanelVisible
-        redraw()
-      end
-    })
-  end
-
-  while true do
-    local event, eventValue, mouseX, mouseY = os.pullEvent()
-    if event == "mouse_click" and (eventValue == 1 or eventValue == 2) then
-      inputSelection = nil
-      local _, screenHeight = term.getSize()
-      local contentHeight = math.max(0, screenHeight - 1)
-      if mouseX >= 1 and mouseX <= term.getSize() and mouseY >= 1 and mouseY <= contentHeight then
-        local last = math.max(1, #scrollback - offset)
-        local first = math.max(1, last - contentHeight + 1)
-        local lineIndex = first + mouseY - 1
-        local line = scrollback[lineIndex]
-        if line then
-          if eventValue == 1 then
-            selection = { anchor = { line = lineIndex, column = mouseX }, finish = { line = lineIndex, column = mouseX } }
-            redraw()
-          else
-            if copySelection() then
-              out(colors.lime, "Selection copied. Use Ctrl+Y, Ctrl+Shift+V or clip.")
-            else
-              local chunks = {}
-              for _, segment in ipairs(line) do chunks[#chunks + 1] = segment.text end
-              setClipboard(table.concat(chunks))
-              killBuffer = clipboard
-              out(colors.lime, "Console line copied. Use Ctrl+Y, Ctrl+Shift+V or clip.")
-            end
-            redraw()
-          end
-        end
-      end
-    elseif event == "mouse_drag" and eventValue == 1 then
-      local _, screenHeight = term.getSize()
-      local contentHeight = math.max(0, screenHeight - 1)
-      if selection and mouseY >= 1 and mouseY <= contentHeight then
-        local last = math.max(1, #scrollback - offset)
-        local first = math.max(1, last - contentHeight + 1)
-        selection.finish = {
-          line = math.max(first, math.min(last, first + mouseY - 1)),
-          column = math.max(1, math.min(term.getSize(), mouseX))
-        }
-        redraw()
-      end
-    elseif event == "mouse_up" and eventValue == 1 then
-      redraw()
-    elseif event == "mouse_scroll" then
-      offset = math.max(0, math.min(math.max(0, #scrollback - math.max(1, screenHeight - 1)), offset - eventValue * 3))
-      redraw()
-    elseif event == "term_resize" then
-      local _, newHeight = term.getSize()
-      screenHeight = newHeight
-      offset = math.min(offset, math.max(0, #scrollback - math.max(1, screenHeight - 1)))
-      redraw()
-    elseif event == "char" or event == "paste" or event == "key_up" then
-      ctrlDown, altDown, shiftDown, suppressAltChar =
-        handleLineEditorInputEvent(event, eventValue, ctrlDown, altDown, shiftDown, suppressAltChar, insert)
-    elseif event == "key" then
-      ctrlDown, altDown, shiftDown, suppressAltChar =
-        handleLineEditorInputEvent(event, eventValue, ctrlDown, altDown, shiftDown, suppressAltChar, insert)
-      local handled = handleCommonKey(eventValue)
-        if handled == "exit" then
-          term.setCursorBlink(false)
-          return nil
-        elseif not handled and (eventValue == keys.left or eventValue == keys.right) then
-          suggestionIndex = handleHorizontalLineEditorKey(
-            eventValue, suggestions, suggestionIndex, cursor, #input,
-            { moveCursor = moveCursor, insert = insert, redraw = redraw }
-          )
-        elseif not handled and eventValue == keys.enter then
-          term.setCursorBlink(false)
-          suggestions = nil
-          offset = 0
-          redraw()
-          rememberOutput(promptText, colors.lime, colors.black)
-          rememberOutput(input, colors.white, colors.black)
-          print()
-          return input
-        end
-      end
-    end
-  end
-
+  return readLineTerminal(nil, commandHistory, completion, nil, "shell", promptText)
+end
 
 local function copyState(value, seen)
   if type(value) ~= "table" then return value end
