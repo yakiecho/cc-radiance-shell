@@ -605,102 +605,15 @@ command("uptime", "Show time since boot", function()
   local uptimeSeconds = math.floor(os.clock())
   print(("%d days, %02d:%02d:%02d"):format(math.floor(uptimeSeconds/86400), math.floor(uptimeSeconds/3600)%24, math.floor(uptimeSeconds/60)%60, uptimeSeconds%60))
 end)
-local function storageRoots()
-  local roots, seen = {}, {}
-  local function add(path)
-    path = fs.combine("/", path)
-    if not seen[path] then
-      local ok, isRoot = pcall(fs.isDriveRoot, path)
-      if ok and isRoot then
-        seen[path] = true
-        roots[#roots + 1] = path
-      end
-    end
-  end
-
-  add("/")
-  local ok, entries = pcall(fs.list, "/")
-  if ok and type(entries) == "table" then
-    for _, name in ipairs(entries) do add(fs.combine("/", name)) end
-  end
-  table.sort(roots)
-  return roots
-end
-
-local function storageInfo(path)
-  if not fs.exists(path) then
-    out(colors.red, "Path not found: " .. path)
-    return false
-  end
-
-  local driveOk, drive = pcall(fs.getDrive, path)
-  local capacityOk, capacity = pcall(fs.getCapacity, path)
-  local freeOk, free = pcall(fs.getFreeSpace, path)
-  local readOnlyOk, readOnly = pcall(fs.isReadOnly, path)
-
-  print("Path: " .. path)
-  print("Drive: " .. tostring(driveOk and drive or "unknown"))
-  print("Read-only: " .. (readOnlyOk and tostring(readOnly) or "unknown"))
-  if capacityOk and type(capacity) == "number" then
-    print("Capacity: " .. formatBytes(capacity, true) .. " (" .. capacity .. " bytes)")
-  else
-    print("Capacity: unavailable")
-  end
-  if freeOk and type(free) == "number" then
-    print("Free: " .. formatBytes(free, true) .. " (" .. free .. " bytes)")
-    if capacityOk and type(capacity) == "number" then
-      local used = math.max(0, capacity - free)
-      local percent = capacity > 0 and used / capacity * 100 or 0
-      print("Used: " .. formatBytes(used, true) .. " (" .. used .. " bytes)")
-      print(("Usage: %.1f%%"):format(percent))
-    end
-  else
-    print("Free: " .. (freeOk and tostring(free) or "unavailable"))
-  end
-  return true
-end
-
-local function diskSides()
-  local names, seen = {}, {}
-  local function add(name)
-    if type(name) == "string" and not seen[name] then
-      seen[name] = true
-      names[#names + 1] = name
-    end
-  end
-
-  if peripheral and type(peripheral.getNames) == "function" then
-    local ok, attached = pcall(peripheral.getNames)
-    if ok and type(attached) == "table" then
-      for _, name in ipairs(attached) do
-        local isDrive = false
-        if type(peripheral.hasType) == "function" then
-          local hasTypeOk, hasType = pcall(peripheral.hasType, name, "drive")
-          isDrive = hasTypeOk and hasType == true
-        elseif type(peripheral.getType) == "function" then
-          local typeOk, peripheralType = pcall(peripheral.getType, name)
-          isDrive = typeOk and peripheralType == "drive"
-        end
-        if isDrive then add(name) end
-      end
-    end
-  end
-
-  if #names == 0 and redstone and type(redstone.getSides) == "function" then
-    local ok, sides = pcall(redstone.getSides)
-    if ok and type(sides) == "table" then
-      for _, side in ipairs(sides) do add(side) end
-    end
-  end
-  table.sort(names)
-  return names
-end
-
-local function diskValue(method, side)
-  if not disk or type(disk[method]) ~= "function" then return nil end
-  local ok, value = pcall(disk[method], side)
-  return ok and value or nil
-end
+local StorageModule = dofile(APP_DIR .. "/core/storage.lua")
+local Storage = StorageModule.new({
+  fs = fs, disk = disk, peripheral = peripheral, redstone = redstone, colors = colors,
+  formatBytes = formatBytes, out = out, print = print
+})
+local storageRoots = Storage.storageRoots
+local storageInfo = Storage.storageInfo
+local diskSides = Storage.diskSides
+local diskValue = Storage.diskValue
 
 local function taResolvePath(path)
   local resolved
