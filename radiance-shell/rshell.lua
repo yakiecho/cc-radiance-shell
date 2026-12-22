@@ -77,32 +77,8 @@ local function ensure(path)
   fs.makeDir(path)
 end
 
-local function readFile(path)
-  if not fs.exists(path) then return nil end
-
-  local opened, handle, openError = pcall(fs.open, path, "r")
-  if not opened then return nil, handle end
-  if not handle then return nil, openError end
-
-  local readOk, value = pcall(handle.readAll)
-  local closeOk, closeError = pcall(handle.close)
-  if not readOk then return nil, value end
-  if not closeOk then return nil, closeError end
-  if type(value) ~= "string" then return nil, "invalid file contents" end
-  return value
-end
-
-local function writeFile(path, value)
-  local opened, handle, openError = pcall(fs.open, path, "w")
-  if not opened then return false, handle end
-  if not handle then return false, openError end
-
-  local writeOk, writeError = pcall(handle.write, value)
-  local closeOk, closeError = pcall(handle.close)
-  if not writeOk then return false, writeError end
-  if not closeOk then return false, closeError end
-  return true
-end
+local FileIO = dofile(APP_DIR .. "/core/file_io.lua").new(fs)
+local readFile, writeFile = FileIO.readText, FileIO.writeText
 
 local function readBinaryFile(path, limit)
   local handle, openError = fs.open(path, "rb")

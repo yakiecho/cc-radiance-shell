@@ -108,6 +108,7 @@ local function decodeArchive(raw)
     ["init.lua"] = true,
     ["rshell.lua"] = true,
     ["archive/tinyarc.lua"] = true,
+    ["core/file_io.lua"] = true,
     ["core/parser.lua"] = true,
     ["core/links.lua"] = true,
     ["core/line_editor.lua"] = true,
@@ -128,7 +129,7 @@ local function decodeArchive(raw)
     end
   end
 
-  for _, name in ipairs({ "init.lua", "rshell.lua", "archive/tinyarc.lua", "core/parser.lua", "core/links.lua", "core/line_editor.lua", "core/completion.lua", "core/storage.lua", "core/file_utils.lua", "core/arithmetic.lua", "core/path_commands.lua", "core/stream_commands.lua", "core/storage_commands.lua", "core/file_commands.lua", "tests/selftest.lua" }) do
+  for _, name in ipairs({ "init.lua", "rshell.lua", "archive/tinyarc.lua", "core/file_io.lua", "core/parser.lua", "core/links.lua", "core/line_editor.lua", "core/completion.lua", "core/storage.lua", "core/file_utils.lua", "core/arithmetic.lua", "core/path_commands.lua", "core/stream_commands.lua", "core/storage_commands.lua", "core/file_commands.lua", "tests/selftest.lua" }) do
     if type(tree[name]) ~= "string" then
       error("Archive is incomplete. Missing " .. name .. ".", 0)
     end
