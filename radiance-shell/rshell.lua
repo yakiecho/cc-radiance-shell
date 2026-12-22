@@ -149,6 +149,17 @@ local rawShellPath = linkManager.rawShellPath
 local resolveLinkTarget = linkManager.resolveTarget
 local makeLinkedFS = linkManager.makeLinkedFS
 
+local protectedRoots = { "/usr", "/etc", "/var", "/boot", "/startup.lua", APP_DIR }
+local function isProtectedPath(path)
+  if type(path) ~= "string" then return true end
+  path = pathKey(path)
+  if path == "/" then return true end
+  for _, root in ipairs(protectedRoots) do
+    if pathWithin(path, root) then return true end
+  end
+  return false
+end
+
 local storedConfig = readFile(CONFIG_PATH)
 local config = unserialize(storedConfig, defaults)
 
@@ -1106,9 +1117,9 @@ command("rm", "Remove files; use -r for directories and -f to ignore missing pat
     local rawPath = rawShellPath(name)
     local path = shell.resolve(name) or rawPath
 
-    if path == "/" or path == "/usr" or path == "/etc" or path == "/var"
-      or path == "/boot" or path == "/startup.lua" or pathWithin(path, APP_DIR) then
-      out(colors and colors.red or 1, "rm: refusing to remove protected path: " .. path)
+    local protectionPath = links[rawPath] and rawPath or path
+    if isProtectedPath(protectionPath) then
+      out(colors and colors.red or 1, "rm: refusing to remove protected path: " .. protectionPath)
       failed = true
     elseif links[rawPath] then
       local ok, err = true, nil
@@ -1216,8 +1227,8 @@ end
 command("cp", "Copy files and directories", function(args)
   local recursive, noClobber, verbose = false, false, false
   local operands, parseOptions = {}, true
-  for i = 2, #args do
-    local value = args[i]
+  for index = 2, #args do
+    local value = args[index]
     if parseOptions and value == "--" then
       parseOptions = false
     elseif parseOptions and (value == "-r" or value == "-R" or value == "--recursive") then
@@ -1227,72 +1238,83 @@ command("cp", "Copy files and directories", function(args)
     elseif parseOptions and (value == "-v" or value == "--verbose") then
       verbose = true
     elseif parseOptions and value:sub(1, 1) == "-" then
-      usage("cp [-r] [-n] [-v] SOURCE... DESTINATION")
+      usage("cp [-r] [-n] [-v] [--] SOURCE... DESTINATION")
       return 2
     else
       operands[#operands + 1] = value
     end
   end
 
-  if #operands < 2 then usage("cp [-r] [-n] [-v] SOURCE... DESTINATION"); return 2 end
+  if #operands < 2 then
+    usage("cp [-r] [-n] [-v] [--] SOURCE... DESTINATION")
+    return 2
+  end
+
   local destinationArg = operands[#operands]
   local destinationRoot = shell.resolve(destinationArg)
-  if not destinationRoot then out(colors.red, "Invalid destination: " .. destinationArg); return 1 end
+  if not destinationRoot then
+    out(colors.red, "cp: invalid destination: " .. destinationArg)
+    return 1
+  end
   destinationRoot = fs.combine("/", destinationRoot)
   local multiple = #operands > 2
   if multiple and (not fs.exists(destinationRoot) or not fs.isDir(destinationRoot)) then
-    out(colors.red, "Destination must be an existing directory when copying multiple sources.")
+    out(colors.red, "cp: destination must be an existing directory for multiple sources")
     return 1
   end
 
+  local failed = false
   for index = 1, #operands - 1 do
     local sourceArg = operands[index]
     local source = shell.resolve(sourceArg)
     if not source or not fs.exists(source) then
-      out(colors.red, "Source not found: " .. sourceArg)
-      return 1
-    end
-    source = fs.combine("/", source)
-    local isDirectory = fs.isDir(source)
-    if isDirectory and not recursive then
-      out(colors.red, "cp: " .. sourceArg .. ": is a directory (use -r).")
-      return 1
-    end
-
-    local target = destinationRoot
-    if fs.exists(destinationRoot) and fs.isDir(destinationRoot) then
-      target = fs.combine(destinationRoot, fs.getName(source))
-    end
-    target = fs.combine("/", target)
-
-    if source == target then
-      out(colors.red, "Source and destination are the same path.")
-      return 1
-    end
-    if isDirectory and pathWithin(target, source) then
-      out(colors.red, "Cannot copy a directory into itself.")
-      return 1
-    end
-
-    local parent = fs.getDir(target)
-    if parent == "" then parent = "/" end
-    if not fs.exists(parent) or not fs.isDir(parent) then
-      out(colors.red, "Destination directory does not exist: " .. parent)
-      return 1
-    end
-    if noClobber and fs.exists(target)
-      and not (isDirectory and fs.isDir(target)) then
-      if verbose then print("Skipped existing path: " .. target) end
+      out(colors.red, "cp: source not found: " .. sourceArg)
+      failed = true
     else
-      local ok, err = pcall(copyPath, source, target, noClobber, verbose)
-      if not ok then
-        out(colors.red, "Copy failed: " .. tostring(err))
-        return 1
+      source = fs.combine("/", source)
+      local isDirectory = fs.isDir(source)
+      if isDirectory and not recursive then
+        out(colors.red, "cp: " .. sourceArg .. ": is a directory (use -r)")
+        failed = true
+      else
+        local target = destinationRoot
+        if fs.exists(destinationRoot) and fs.isDir(destinationRoot) then
+          target = fs.combine(destinationRoot, fs.getName(source))
+        end
+        target = fs.combine("/", target)
+
+        if isProtectedPath(target) then
+          out(colors.red, "cp: refusing to write to protected path: " .. target)
+          failed = true
+        elseif source == target then
+          out(colors.red, "cp: source and destination are the same path")
+          failed = true
+        elseif isDirectory and pathWithin(target, source) then
+          out(colors.red, "cp: cannot copy a directory into itself")
+          failed = true
+        else
+          local parent = fs.getDir(target)
+          if parent == "" then parent = "/" end
+          if not fs.exists(parent) or not fs.isDir(parent) then
+            out(colors.red, "cp: destination directory does not exist: " .. parent)
+            failed = true
+          elseif noClobber and fs.exists(target)
+            and not (isDirectory and fs.isDir(target)) then
+            if verbose then print("Skipped existing path: " .. target) end
+          else
+            local ok, err = pcall(copyPath, source, target, noClobber, verbose)
+            if not ok then
+              out(colors.red, "cp: copy failed: " .. tostring(err))
+              failed = true
+            end
+          end
+        end
       end
     end
   end
-  return 0
+  return failed and 1 or 0
 end)
+
 command("mv", "Move files and directories", function(args)
   local noClobber, verbose = false, false
   local operands, parseOptions = {}, true
@@ -1346,13 +1368,6 @@ command("mv", "Move files and directories", function(args)
     return 1
   end
 
-  local function protectedPath(path)
-    if path == "/" or pathWithin(path, APP_DIR) then return true end
-    for _, root in ipairs({ "/usr", "/etc", "/var", "/boot", "/startup.lua" }) do
-      if pathWithin(path, root) then return true end
-    end
-    return false
-  end
 
   local failed = false
   for index = 1, #operands - 1 do
@@ -1363,7 +1378,7 @@ command("mv", "Move files and directories", function(args)
     if not sourcePath or not fs.exists(sourcePath) then
       out(colors.red, "mv: source not found: " .. sourceArg)
       failed = true
-    elseif protectedPath(sourcePath) then
+    elseif isProtectedPath(sourcePath) then
       out(colors.red, "mv: refusing to move protected path: " .. sourcePath)
       failed = true
     else
@@ -1380,7 +1395,7 @@ command("mv", "Move files and directories", function(args)
       elseif fs.isDir(sourcePath) and pathWithin(target, sourcePath) then
         out(colors.red, "mv: cannot move a directory into itself")
         failed = true
-      elseif protectedPath(target) then
+      elseif isProtectedPath(target) then
         out(colors.red, "mv: refusing to replace protected path: " .. target)
         failed = true
       else
@@ -1426,6 +1441,10 @@ command("ln", "Create a shell symbolic link", function(args)
   local index = args[2] == "-s" and 3 or 2
   if not args[index + 1] then usage("ln [-s] <target> <link>"); return 2 end
   local target, link = rawShellPath(args[index]), rawShellPath(args[index + 1])
+  if isProtectedPath(link) then
+    out(colors.red, "ln: refusing to create a link in a protected path")
+    return 1
+  end
   if links[link] or fs.exists(link) then
     out(colors.red, "ln: destination already exists")
     return 1
@@ -1454,7 +1473,10 @@ command("unlink", "Remove a symbolic link", function(args)
   local failed = false
   for i = 2, #args do
     local path = rawShellPath(args[i])
-    if not links[path] then
+    if isProtectedPath(path) then
+      out(colors.red, "unlink: refusing to remove a link in a protected path: " .. path)
+      failed = true
+    elseif not links[path] then
       out(colors.red, "unlink: not a symbolic link: " .. args[i])
       failed = true
     else
@@ -2604,11 +2626,40 @@ command("stat", "Show detailed file or directory information", function(args)
 end)
 
 command("rmdir", "Remove an empty directory", function(args)
-  local path = requirePath(args, "rmdir <directory>")
-  if not path then return end
-  if not fs.exists(path) or not fs.isDir(path) then out(colors.red, "Directory not found."); return end
-  if #fs.list(path) > 0 then out(colors.red, "Directory is not empty."); return end
-  fs.delete(path)
+  if not args[2] or args[2] == "" then
+    usage("rmdir <directory>")
+    return 2
+  end
+
+  local rawPath = rawShellPath(args[2])
+  if links[rawPath] then
+    out(colors.red, "rmdir: refusing to follow a symbolic link: " .. args[2])
+    return 1
+  end
+
+  local path = shell.resolve(args[2])
+  if not path then
+    out(colors.red, "rmdir: invalid path: " .. args[2])
+    return 1
+  end
+  if isProtectedPath(path) then
+    out(colors.red, "rmdir: refusing to remove a protected path: " .. path)
+    return 1
+  end
+  if not fs.exists(path) or not fs.isDir(path) then
+    out(colors.red, "rmdir: directory not found: " .. path)
+    return 1
+  end
+  if #fs.list(path) > 0 then
+    out(colors.red, "rmdir: directory is not empty: " .. path)
+    return 1
+  end
+  local ok, err = pcall(fs.delete, path)
+  if not ok then
+    out(colors.red, "rmdir: " .. tostring(err))
+    return 1
+  end
+  return 0
 end)
 
 command("which", "Locate a command in the CraftOS path", function(args)
