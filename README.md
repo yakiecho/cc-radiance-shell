@@ -6,14 +6,10 @@ Radiance Shell is an interactive UNIX-like shell for CC:Tweaked. It features com
 
 ## Installation
 
-You can download the installer using wget or Pastebin.
+Download the installer for the `alpha` branch:
 
 ```sh
-wget https://raw.githubusercontent.com/yakiecho/cc-radiance-shell/main/install.lua install.lua
-```
-or
-```sh
-pastebin get 3UsvSF7Z install.lua
+wget https://raw.githubusercontent.com/yakiecho/cc-radiance-shell/alpha/install.lua install.lua
 ```
 
 The main shell code is located in `rshell.lua`. During installation, the installer prepends its startup code to `startup.lua`, if the file exists. During uninstallation, the previous `startup.lua` is restored.
@@ -26,7 +22,7 @@ The shell starts automatically on startup. Press **Ctrl+R** to open another shel
 rshell
 ```
 
-Use `help` to view the list of commands, and `help <command>` to get help for a specific command.
+Use `help` to view the list of commands, and `help <command>` to get help for a specific command. Run `selftest` to execute the built-in checks.
 
 ## Keyboard shortcuts
 
@@ -123,6 +119,7 @@ The following constructs are supported:
 - Positional parameters: `$0`, `$1`, `$#`, `$@`, and `$*`.
 - Exit status: `$?`; the `test` and `[` commands (supporting string, numeric, and file checks).
 - Output redirection: `>` (create a file or clear an existing one) and `>>` (append data to the end of a file).
+- Exit status: `0` means success, `1` means command failure, and `2` means invalid usage. The previous status is available through `$?`.
 
 ```sh
 help > somefile.txt
