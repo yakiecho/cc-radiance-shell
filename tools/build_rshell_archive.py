@@ -1,7 +1,7 @@
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE_FILES = ("init.lua", "rshell.lua", "archive/tinyarc.lua")
+SOURCE_FILES = ("init.lua", "rshell.lua", "archive/tinyarc.lua", "tests/selftest.lua")
 OUTPUT_FILE = ROOT / "rshell.ta"
 MAX_DISTANCE = 4095
 MAX_MATCH = 18
@@ -42,10 +42,11 @@ def serialize_runtime_tree():
             raise FileNotFoundError(f"Required runtime file is missing: {path}")
         values[name] = path.read_bytes()
 
-    return (
-        b'{["init.lua"]=' + lua_quote(values["init.lua"])
-        + b',["rshell.lua"]=' + lua_quote(values["rshell.lua"]) + b'}'
-    )
+    entries = [
+        b"[" + lua_quote(name.encode("utf-8")) + b"]=" + lua_quote(values[name])
+        for name in SOURCE_FILES
+    ]
+    return b"{" + b",".join(entries) + b"}"
 
 
 def compress(data):

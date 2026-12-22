@@ -221,10 +221,48 @@ return function(options)
 
     addTest("mv files and directories", "mv", function()
       writeFixture("move.txt", "move")
-      invoke("mv", "move.txt", "moved.txt")
+      verify(invoke("mv", "move.txt", "moved.txt") == 0, "mv did not return success")
       verify(not fs.exists(path("move.txt")) and readFixture("moved.txt") == "move", "mv file failed")
+
       invoke("mv", "src-copy", "moved-dir")
       verify(fs.exists(path("moved-dir/nested/child.txt")), "mv directory failed")
+
+      writeFixture("replace-source.txt", "new")
+      writeFixture("replace-target.txt", "old")
+      verify(invoke("mv", "replace-source.txt", "replace-target.txt") == 0,
+        "mv did not replace an existing file")
+      verify(readFixture("replace-target.txt") == "new", "mv replacement contents mismatch")
+
+      writeFixture("keep-source.txt", "source")
+      writeFixture("keep-target.txt", "target")
+      verify(invoke("mv", "-n", "keep-source.txt", "keep-target.txt") == 0,
+        "mv -n did not complete successfully")
+      verify(fs.exists(path("keep-source.txt")) and readFixture("keep-target.txt") == "target",
+        "mv -n overwrote an existing file")
+
+      verify(invoke("mv", "missing-move-source", "missing-move-target") == 1,
+        "mv did not fail for a missing source")
+      verify(invoke("mv") == 2, "mv without operands did not return usage status")
+
+      fs.makeDir(path("multi-move"))
+      writeFixture("multi-one.txt", "one")
+      writeFixture("multi-two.txt", "two")
+      verify(invoke("mv", "--", "multi-one.txt", "multi-two.txt", "multi-move") == 0,
+        "mv multiple sources failed")
+      verify(fs.exists(path("multi-move/multi-one.txt")) and fs.exists(path("multi-move/multi-two.txt")),
+        "mv multiple source files were not moved")
+      verify(invoke("mv", "-r", "src", "src/inside") == 2,
+        "mv accepted an unsupported option")
+    end)
+
+    addTest("symbolic link move and unlink", "ln", function()
+      verify(invoke("ln", "sample.txt", "sample-link") == 0, "ln could not create a file link")
+      verify(shell.resolve("sample-link") == path("sample.txt"), "ln target did not resolve")
+      verify(invoke("mv", "sample-link", "moved-link") == 0, "mv could not move a symbolic link")
+      verify(shell.resolve("moved-link") == path("sample.txt"), "mv did not preserve symbolic link target")
+      verify(invoke("unlink", "moved-link") == 0, "unlink could not remove the moved link")
+      verify(not fs.exists(path("moved-link")) and fs.exists(path("sample.txt")),
+        "unlink removed the symbolic link target")
     end)
 
     addTest("du size flags", "du", function()

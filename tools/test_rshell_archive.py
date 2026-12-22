@@ -36,6 +36,12 @@ class TinyArcTests(unittest.TestCase):
         self.assertEqual(ARCHIVE.MAX_DISTANCE, 4095)
         self.assertLessEqual((ARCHIVE.MAX_DISTANCE << 4) | 15, 65535)
 
+    def test_runtime_archive_contains_every_declared_file(self):
+        packed_tree = ARCHIVE.serialize_runtime_tree()
+        for name in ARCHIVE.SOURCE_FILES:
+            encoded_name = b'[' + ARCHIVE.lua_quote(name.encode("utf-8")) + b']='
+            self.assertIn(encoded_name, packed_tree)
+
 
 if __name__ == "__main__":
     unittest.main()

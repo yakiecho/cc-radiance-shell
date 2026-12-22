@@ -1315,17 +1315,19 @@ command("rm", "Remove files; use -r for directories and -f to ignore missing pat
       out(colors and colors.red or 1, "rm: refusing to remove protected path: " .. path)
       failed = true
     elseif links[rawPath] then
-      links[rawPath] = nil
+      local ok, err = true, nil
       if fs.exists(rawPath) then
-        local ok, err = pcall(fs.delete, rawPath)
-        if not ok then
-          out(colors.red, "rm: " .. tostring(err))
-          failed = true
-        elseif verbose then
-          print("removed '" .. name .. "'")
-        end
+        ok, err = pcall(fs.delete, rawPath)
+      else
+        links[rawPath] = nil
+        saveLinks()
       end
-      saveLinks()
+      if not ok then
+        out(colors.red, "rm: cannot remove '" .. name .. "': " .. tostring(err))
+        failed = true
+      elseif verbose then
+        print("removed '" .. name .. "'")
+      end
     elseif not fs.exists(path) then
       if not force then
         out(colors.red, "rm: cannot remove '" .. name .. "': path not found")
@@ -1495,11 +1497,133 @@ command("cp", "Copy files and directories", function(args)
   end
   return 0
 end)
-command("mv", "Move a file or directory", function(args)
-  if not args[3] then usage("mv <source> <destination>"); return end
-  local sourcePath = shell.resolve(args[2]) or fs.combine(shell.dir(), args[2])
-  if not fs.exists(sourcePath) then out(colors and colors.red or 1, "Source not found."); return end
-  fs.move(sourcePath, shell.resolve(args[3]))
+command("mv", "Move files and directories", function(args)
+  local noClobber, verbose = false, false
+  local operands, parseOptions = {}, true
+
+  for index = 2, #args do
+    local value = args[index]
+    if parseOptions and value == "--" then
+      parseOptions = false
+    elseif parseOptions and value:sub(1, 1) == "-" and value ~= "-" then
+      if value == "--no-clobber" then
+        noClobber = true
+      elseif value == "--force" then
+        noClobber = false
+      elseif value == "--verbose" then
+        verbose = true
+      elseif value:sub(1, 2) == "--" then
+        usage("mv [-f] [-n] [-v] [--] SOURCE... DESTINATION")
+        return 2
+      else
+        for flag in value:sub(2):gmatch(".") do
+          if flag == "f" then noClobber = false
+          elseif flag == "n" then noClobber = true
+          elseif flag == "v" then verbose = true
+          else
+            usage("mv [-f] [-n] [-v] [--] SOURCE... DESTINATION")
+            return 2
+          end
+        end
+      end
+    else
+      operands[#operands + 1] = value
+    end
+  end
+
+  if #operands < 2 then
+    usage("mv [-f] [-n] [-v] [--] SOURCE... DESTINATION")
+    return 2
+  end
+
+  local destinationArg = operands[#operands]
+  local destinationRoot = shell.resolve(destinationArg)
+  if not destinationRoot then
+    out(colors.red, "mv: invalid destination: " .. destinationArg)
+    return 1
+  end
+  destinationRoot = fs.combine("/", destinationRoot)
+
+  local multiple = #operands > 2
+  if multiple and (not fs.exists(destinationRoot) or not fs.isDir(destinationRoot)) then
+    out(colors.red, "mv: destination must be an existing directory for multiple sources")
+    return 1
+  end
+
+  local function protectedPath(path)
+    if path == "/" or pathWithin(path, APP_DIR) then return true end
+    for _, root in ipairs({ "/usr", "/etc", "/var", "/boot", "/startup.lua" }) do
+      if pathWithin(path, root) then return true end
+    end
+    return false
+  end
+
+  local failed = false
+  for index = 1, #operands - 1 do
+    local sourceArg = operands[index]
+    local rawSource = rawShellPath(sourceArg)
+    local sourcePath = links[rawSource] and rawSource or shell.resolve(sourceArg)
+
+    if not sourcePath or not fs.exists(sourcePath) then
+      out(colors.red, "mv: source not found: " .. sourceArg)
+      failed = true
+    elseif protectedPath(sourcePath) then
+      out(colors.red, "mv: refusing to move protected path: " .. sourcePath)
+      failed = true
+    else
+      sourcePath = fs.combine("/", sourcePath)
+      local target = destinationRoot
+      if fs.exists(destinationRoot) and fs.isDir(destinationRoot) then
+        target = fs.combine(destinationRoot, fs.getName(sourcePath))
+      end
+      target = fs.combine("/", target)
+
+      if sourcePath == target then
+        out(colors.red, "mv: source and destination are the same path")
+        failed = true
+      elseif fs.isDir(sourcePath) and pathWithin(target, sourcePath) then
+        out(colors.red, "mv: cannot move a directory into itself")
+        failed = true
+      elseif protectedPath(target) then
+        out(colors.red, "mv: refusing to replace protected path: " .. target)
+        failed = true
+      else
+        local parent = fs.getDir(target)
+        if parent == "" then parent = "/" end
+        if not fs.exists(parent) or not fs.isDir(parent) then
+          out(colors.red, "mv: destination directory does not exist: " .. parent)
+          failed = true
+        elseif fs.exists(target) and noClobber then
+          if verbose then print("Skipped existing path: " .. target) end
+        elseif fs.exists(target) and fs.isDir(target) then
+          out(colors.red, "mv: destination already exists: " .. target)
+          failed = true
+        else
+          if fs.exists(target) then
+            local deleteOk, deleteError = pcall(fs.delete, target)
+            if not deleteOk then
+              out(colors.red, "mv: cannot replace " .. target .. ": " .. tostring(deleteError))
+              failed = true
+            end
+          end
+
+          if not failed or not multiple then
+            if not fs.exists(target) then
+              local moveOk, moveError = pcall(fs.move, sourcePath, target)
+              if not moveOk then
+                out(colors.red, "mv: cannot move " .. sourceArg .. ": " .. tostring(moveError))
+                failed = true
+              elseif verbose then
+                print(sourceArg .. " -> " .. target)
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+
+  return failed and 1 or 0
 end)
 
 command("ln", "Create a shell symbolic link", function(args)
@@ -1538,9 +1662,17 @@ command("unlink", "Remove a symbolic link", function(args)
       out(colors.red, "unlink: not a symbolic link: " .. args[i])
       failed = true
     else
-      links[path] = nil
-      saveLinks()
-      if fs.exists(path) then fs.delete(path) end
+      local ok, err = true, nil
+      if fs.exists(path) then
+        ok, err = pcall(fs.delete, path)
+      else
+        links[path] = nil
+        saveLinks()
+      end
+      if not ok then
+        out(colors.red, "unlink: cannot remove " .. args[i] .. ": " .. tostring(err))
+        failed = true
+      end
     end
   end
   return failed and 1 or 0
@@ -5277,6 +5409,162 @@ local function readCommandLine(promptText, commandHistory, completion)
       end
     end
   end
+
+
+local function copyState(value, seen)
+  if type(value) ~= "table" then return value end
+  seen = seen or {}
+  if seen[value] then return seen[value] end
+  local result = {}
+  seen[value] = result
+  for key, item in pairs(value) do
+    result[copyState(key, seen)] = copyState(item, seen)
+  end
+  return result
+end
+
+local function createSelfTestApi()
+  local api = {
+    APP_DIR = APP_DIR,
+    VERSION = VERSION,
+    fs = fs,
+    shell = shell,
+    os = os,
+    disk = disk,
+    commands = commands,
+    clipboardPath = CLIPBOARD,
+    diskSides = diskSides,
+    readFile = readFile,
+    writeFile = writeFile,
+    getClipboard = function() return clipboard end,
+    setClipboard = setClipboard,
+    persistClipboard = function(value) return writeFile(CLIPBOARD, tostring(value or "")) end,
+    getShellVariable = getShellVariable,
+    complete = function(value) return complete(value) end
+  }
+
+  api.invoke = function(name, ...)
+    local entry = commands[name]
+    if not entry then error("Unknown built-in command: " .. tostring(name), 2) end
+    local args = { name, ... }
+    local result = entry.run(args)
+    if type(result) == "number" then return result end
+    return result == false and 1 or 0
+  end
+
+  api.runLine = function(line)
+    return runLine(line)
+  end
+
+  api.capture = function(callback)
+    if type(callback) ~= "function" then error("capture expects a function", 2) end
+    local previousCapture = outputCapture
+    local previousSink = outputCaptureSink
+    local previousSinkError = outputCaptureSinkError
+    local buffer = {}
+
+    outputCapture = buffer
+    outputCaptureSink = nil
+    outputCaptureSinkError = nil
+
+    local ok, result = pcall(callback)
+
+    outputCapture = previousCapture
+    outputCaptureSink = previousSink
+    outputCaptureSinkError = previousSinkError
+    return ok, result, table.concat(buffer)
+  end
+
+  api.snapshot = function()
+    return {
+      config = copyState(config),
+      shellVariables = copyState(shellVariables),
+      shellFunctions = copyState(shellFunctions),
+      shellArguments = copyState(shellArguments),
+      commandEnv = copyState(commandEnv),
+      history = copyState(history),
+      links = copyState(links),
+      shellPath = shell.path(),
+      shellDir = shell.dir(),
+      previousDirectory = previousDirectory,
+      lastStatus = lastStatus,
+      exitRequested = exitRequested,
+      pendingScript = pendingScript,
+      subshellDepth = subshellDepth,
+      clipboard = clipboard,
+      killBuffer = killBuffer,
+      clipboardFileExists = fs.exists(CLIPBOARD),
+      clipboardFile = readFile(CLIPBOARD)
+    }
+  end
+
+  api.restore = function(snapshot)
+    if type(snapshot) ~= "table" then error("restore expects a snapshot", 2) end
+    config = copyState(snapshot.config or defaults)
+    shellVariables = copyState(snapshot.shellVariables or {})
+    shellFunctions = copyState(snapshot.shellFunctions or {})
+    shellArguments = copyState(snapshot.shellArguments or { [0] = "rshell" })
+    commandEnv = copyState(snapshot.commandEnv or {})
+    history = copyState(snapshot.history or {})
+    links = copyState(snapshot.links or {})
+    previousDirectory = snapshot.previousDirectory or "/"
+    lastStatus = snapshot.lastStatus or 0
+    exitRequested = snapshot.exitRequested == true
+    pendingScript = snapshot.pendingScript or ""
+    subshellDepth = snapshot.subshellDepth or 0
+    clipboard = snapshot.clipboard or ""
+    killBuffer = snapshot.killBuffer or ""
+
+    pcall(shell.setPath, snapshot.shellPath or DEFAULT_PATH)
+    pcall(shell.setDir, snapshot.shellDir or "/")
+
+    if snapshot.clipboardFileExists then
+      writeFile(CLIPBOARD, snapshot.clipboardFile or "")
+    elseif fs.exists(CLIPBOARD) then
+      fs.delete(CLIPBOARD)
+    end
+    writeFile(CONFIG_PATH, serialize(config))
+    saveLinks()
+  end
+
+  return api
+end
+
+command("selftest", "Run the built-in Radiance Shell test suite", function(args)
+  if args[2] ~= nil then usage("selftest"); return 2 end
+
+  local testPath = APP_DIR .. "/tests/selftest.lua"
+  local api = createSelfTestApi()
+  local testEnvironment = setmetatable({
+    RADIANCE_SELFTEST_API = api
+  }, { __index = _ENV })
+
+  local chunk, loadError = loadfile(testPath, "t", testEnvironment)
+  if not chunk then
+    out(colors.red, "selftest: cannot load test suite: " .. tostring(loadError))
+    return 1
+  end
+
+  local loaded, runner = pcall(chunk)
+  if not loaded or type(runner) ~= "function" then
+    out(colors.red, "selftest: invalid test suite: " .. tostring(runner))
+    return 1
+  end
+
+  local ok, result = pcall(runner)
+  if not ok then
+    out(colors.red, "selftest: test runner failed: " .. tostring(result))
+    return 1
+  end
+  if type(result) ~= "table" or type(result.lines) ~= "table" then
+    out(colors.red, "selftest: test suite returned an invalid result")
+    return 1
+  end
+
+  for _, line in ipairs(result.lines) do print(line) end
+  print(result.summary or "Radiance Shell self-test finished.")
+  return (tonumber(result.failed) or 0) > 0 and 1 or 0
+end)
 
 if multishell and multishell.setTitle and multishell.getCurrent then
   multishell.setTitle(multishell.getCurrent(), "Radiance Shell")
