@@ -17,7 +17,13 @@ local fs = {
   end,
   exists = function(path) return files[path] ~= nil or directories[path] == true end,
   isDir = function(path) return directories[path] == true end,
-  list = function(path) return files[path] or {} end
+  list = function(path)
+    local entries = files[path] or {}
+    if #entries > 0 then return entries end
+    local result = {}
+    for name in pairs(entries) do result[#result + 1] = name end
+    return result
+  end
 }
 local shell = {
   path = function() return "/bin" end,
@@ -114,4 +120,13 @@ check(joined("${HO"):find("ME}", 1, true) ~= nil, "braced variable completion fa
 check(joined("unknown "):find("native", 1, true) ~= nil, "native shell completion fallback failed")
 shellVariables = { FRESH_VARIABLE = "fresh" }
 check(joined("$FRESH"):find("_VARIABLE", 1, true) ~= nil, "completion did not observe updated variables")
+
+for index = 1, 600 do
+  files["/"]["item" .. string.format("%04d", index)] = true
+end
+local bounded = completion("future_builtin item")
+check(#bounded == 256, "path completion result limit was not enforced")
+check(#completion(string.rep("x", 4097)) == 0,
+  "completion accepted an oversized input line")
+check(#completion({}) == 0, "completion accepted a non-string input")
 print(("Completion tests passed: %d"):format(passed))

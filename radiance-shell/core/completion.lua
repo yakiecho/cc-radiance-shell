@@ -1,3 +1,7 @@
+local MAX_COMPLETION_INPUT = 4096
+local MAX_COMPLETION_RESULTS = 256
+local MAX_PROGRAM_SCAN = 1024
+
 local function new(options)
   options = options or {}
   local fs = assert(options.fs, "completion: fs is required")
@@ -10,13 +14,20 @@ local function new(options)
   local multishell = options.multishell
 
   local function getPrograms()
-    local programs = {}
+    local programs, scanned = {}, 0
     local path = shell.path()
     for dir in path:gmatch("[^:]+") do
+      if scanned >= MAX_PROGRAM_SCAN then break end
       if fs.exists(dir) and fs.isDir(dir) then
-        for _, name in ipairs(fs.list(dir)) do
-          local full = fs.combine(dir, name)
-          if not fs.isDir(full) then programs[name:gsub("%.lua$", "")] = true end
+        local ok, entries = pcall(fs.list, dir)
+        if ok and type(entries) == "table" then
+          table.sort(entries)
+          for _, name in ipairs(entries) do
+            scanned = scanned + 1
+            if scanned > MAX_PROGRAM_SCAN then break end
+            local full = fs.combine(dir, name)
+            if not fs.isDir(full) then programs[name:gsub("%.lua$", "")] = true end
+          end
         end
       end
     end
@@ -24,6 +35,8 @@ local function new(options)
   end
 
   local function complete(text)
+    if type(text) ~= "string" or #text > MAX_COMPLETION_INPUT then return {} end
+
     local config = getConfig()
     local shellVariables = getShellVariables()
     local commandEnv = getCommandEnv()
@@ -63,6 +76,7 @@ local function new(options)
     end
 
     local function addSuffix(suffix)
+      if #optionsList >= MAX_COMPLETION_RESULTS then return end
       if type(suffix) ~= "string" or suffix == "" or seen[suffix] then return end
       seen[suffix] = true
       optionsList[#optionsList + 1] = suffix
@@ -72,7 +86,10 @@ local function new(options)
       addSuffix(candidate:sub(#current + 1))
     end
     local function addKeys(source)
-      for name in pairs(source or {}) do add(tostring(name)) end
+      for name in pairs(source or {}) do
+        add(tostring(name))
+        if #optionsList >= MAX_COMPLETION_RESULTS then break end
+      end
     end
     local function resolveCompletionPath(path)
       if path:sub(1, 1) == "/" then return fs.combine("/", path) end
@@ -86,7 +103,9 @@ local function new(options)
       if not fs.exists(resolved) or not fs.isDir(resolved) then return end
       local ok, entries = pcall(fs.list, resolved)
       if not ok or type(entries) ~= "table" then return end
+      table.sort(entries)
       for _, entry in ipairs(entries) do
+        if #optionsList >= MAX_COMPLETION_RESULTS then break end
         local full = fs.combine(resolved, entry)
         local isDir = fs.isDir(full)
         if (not dirsOnly or isDir) and entry:sub(1, #namePrefix) == namePrefix then
