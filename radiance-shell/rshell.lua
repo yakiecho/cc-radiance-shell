@@ -2932,6 +2932,7 @@ captureCommand = function(source)
     if ast then executeNodes(ast)
     elseif not incomplete then out(colors.red, parseError) end
   end)
+  local captureError = outputCaptureSinkError or buffer:getError()
 
   outputCapture = previousCapture
   outputCaptureSink = previousSink
@@ -2946,7 +2947,7 @@ captureCommand = function(source)
   pcall(shell.setPath, oldPath)
   pcall(shell.setDir, oldDir)
   if not ok then buffer:append(tostring(err) .. "\n") end
-  if outputCaptureSinkError then error(tostring(outputCaptureSinkError), 0) end
+  if captureError then error(tostring(captureError), 0) end
   return buffer:getText()
 end
 
