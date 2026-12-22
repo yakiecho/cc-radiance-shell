@@ -25,6 +25,10 @@ assert(TinyArc.decompress(maxDistanceSource .. maxDistanceMarker)
 rejects(string.char(0, 1), "truncated match marker")
 rejects(string.char(0, 0, 16), "invalid back-reference")
 
+local exactLimit = "A" .. string.rep(string.char(0, 0, 31), 116508) .. string.rep("B", 7)
+local exactOutput = TinyArc.decompress(exactLimit)
+assert(#exactOutput == TinyArc.maxOutput, "exact 2 MiB output was rejected or truncated")
+
 local overLimit = "A" .. string.rep(string.char(0, 0, 31), 116509)
 rejects(overLimit, "2 MiB safety limit")
 
