@@ -349,6 +349,10 @@ local commandHelp = {
     usage = "fg [tab-id]",
     examples = { "fg", "fg 3" }
   },
+  selftest = {
+    usage = "selftest",
+    examples = { "selftest" }
+  },
 }
 
 command("help", "Show the command help", function(args)
@@ -385,7 +389,7 @@ command("help", "Show the command help", function(args)
     { "Text processing", { "cat", "less", "paste", "links", "head", "tail", "grep", "wc", "sort", "uniq", "cut", "diff", "comm", "bc", "echo", "printf" } },
     { "Shell and configuration", { "help", "history", "alias", "unalias", "export", "unset", "env", "clip", "which", "config", "bg", "fg" } },
     { "System", { "whoami", "version", "sysinfo", "label", "uptime", "date", "sleep", "dk", "ps", "kill", "test", "[", "true", "false" } },
-    { "Development", { "edit", "lua", "seq", "ta", "cls"} }
+    { "Development", { "edit", "lua", "seq", "ta", "selftest", "cls"} }
   }
 
   for _, group in ipairs(groups) do
