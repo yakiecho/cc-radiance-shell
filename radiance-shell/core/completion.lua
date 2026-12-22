@@ -95,7 +95,10 @@ local function new(options)
     elseif commandName == "ls" or commandName == "la" then
       if current:sub(1, 1) == "-" and argIndex <= 3 then add("-a"); add("--all") end
       if argIndex <= 3 and current:sub(1, 1) ~= "-" then addPaths(false) end
-    elseif commandName == "mkdir" and argIndex == 2 then
+    elseif commandName == "mkdir" then
+      if argIndex == 2 then
+        add("-p"); add("-v"); add("--parents"); add("--verbose")
+      end
       addPaths(true)
     elseif commandName == "du" then
       if argIndex == 2 then
@@ -114,23 +117,75 @@ local function new(options)
       if argIndex == 2 then add("pack"); add("unpack")
       elseif argIndex == 3 and (tokens[2] == "pack" or tokens[2] == "unpack") then addPaths(false)
       elseif argIndex == 4 then addPaths(false) end
-    elseif commandName == "cp" and argIndex == 2 then
-      add("-r"); add("-R"); add("-n"); add("-v"); add("--recursive"); add("--no-clobber"); add("--verbose")
+    elseif commandName == "cp" then
+      if argIndex == 2 then
+        add("-r"); add("-R"); add("-n"); add("-v")
+        add("--recursive"); add("--no-clobber"); add("--verbose")
+      end
       addPaths(false)
-    elseif commandName == "head" and argIndex == 2 then
-      add("-n"); addPaths(false)
-    elseif (commandName == "cp" and argIndex >= 3)
-        or (commandName == "mv" and (argIndex == 2 or argIndex == 3))
-        or (commandName == "rm" and argIndex == 2)
-        or ((commandName == "cat" or commandName == "edit" or commandName == "nano"
-          or commandName == "touch" or commandName == "head" or commandName == "tail"
-          or commandName == "wc" or commandName == "sort" or commandName == "uniq"
-          or commandName == "stat" or commandName == "tree" or commandName == "rmdir"
-          or commandName == "diff" or commandName == "cut" or commandName == "grep"
-          or commandName == "strings" or commandName == "comm" or commandName == "unlink")
-          and argIndex >= 2) then addPaths(false)
-    elseif commandName == "find" and argIndex == 2 then
-      addPaths(true)
+    elseif commandName == "mv" then
+      if argIndex == 2 then
+        add("-f"); add("-n"); add("-v")
+        add("--force"); add("--no-clobber"); add("--verbose")
+      end
+      addPaths(false)
+    elseif commandName == "rm" then
+      if argIndex == 2 then
+        add("-r"); add("-f"); add("-v")
+        add("--recursive"); add("--force"); add("--verbose")
+      end
+      addPaths(false)
+    elseif commandName == "head" or commandName == "tail" then
+      if argIndex == 2 then
+        add("-n")
+        addPaths(false)
+      elseif tokens[argIndex - 1] ~= "-n" then
+        addPaths(false)
+      end
+    elseif commandName == "grep" then
+      local optionIndex = 2
+      local grepOptions = { ["-i"] = true, ["-n"] = true, ["-in"] = true, ["-ni"] = true }
+      while optionIndex < argIndex and grepOptions[tokens[optionIndex]] do
+        optionIndex = optionIndex + 1
+      end
+      if argIndex == optionIndex then
+        add("-i"); add("-n"); add("-in"); add("-ni")
+      elseif argIndex >= optionIndex + 1 then
+        addPaths(false)
+      end
+    elseif commandName == "cut" then
+      if argIndex == 2 then add("-d")
+      elseif tokens[argIndex - 1] == "-d" then add(","); add("|"); add(":")
+      elseif argIndex == 4 then add("-f")
+      elseif tokens[argIndex - 1] == "-f" then add("1"); add("2"); add("3")
+      elseif argIndex >= 6 then addPaths(false)
+      end
+    elseif commandName == "find" then
+      if argIndex == 2 then addPaths(true) end
+      if argIndex == 2 or (current:sub(1, 1) == "-" and argIndex >= 3) then
+        add("-name"); add("-iname"); add("-type"); add("-maxdepth")
+      elseif tokens[argIndex - 1] == "-type" then
+        add("f"); add("d")
+      elseif tokens[argIndex - 1] == "-maxdepth" then
+        add("1"); add("2"); add("3")
+      end
+    elseif commandName == "test" or commandName == "[" then
+      if argIndex == 2 then
+        add("-f"); add("-d"); add("-e"); add("-z"); add("-n")
+      elseif tokens[2] == "-f" or tokens[2] == "-d" or tokens[2] == "-e" then
+        addPaths(false)
+      end
+    elseif commandName == "which" and argIndex == 2 then
+      addKeys(commands)
+      local ok, programs = pcall(getPrograms)
+      if ok then addKeys(programs) end
+    elseif commandName == "basename" or commandName == "dirname"
+        or commandName == "cat" or commandName == "edit" or commandName == "nano"
+        or commandName == "touch" or commandName == "wc" or commandName == "sort"
+        or commandName == "uniq" or commandName == "stat" or commandName == "tree"
+        or commandName == "rmdir" or commandName == "diff" or commandName == "strings"
+        or commandName == "comm" or commandName == "unlink" then
+      addPaths(false)
     elseif commandName == "unalias" and argIndex == 2 then
       addKeys(config.aliases)
     elseif commandName == "alias" and argIndex == 2 then

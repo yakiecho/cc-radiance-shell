@@ -56,6 +56,34 @@ check(cd:find("dir/", 1, true) ~= nil, "directory-only completion omitted direct
 check(not cd:find("file.txt", 1, true), "directory-only completion returned a file")
 check(joined("cp file "):find("dir/", 1, true) ~= nil, "file argument completion failed")
 check(joined("cp -"):find("-r", 1, true) ~= nil, "cp option completion failed")
+check(joined("mkdir -"):find("-p", 1, true) ~= nil,
+  "mkdir option completion failed")
+check(joined("rm -"):find("-r", 1, true) ~= nil
+  and joined("rm -"):find("-f", 1, true) ~= nil, "rm option completion failed")
+check(joined("mv -"):find("-n", 1, true) ~= nil
+  and joined("mv -"):find("-v", 1, true) ~= nil, "mv option completion failed")
+check(joined("tail "):find("-n", 1, true) ~= nil
+  and not joined("tail "):find("file.txt", 1, true), "tail option completion failed")
+check(joined("tail -n "):find("file.txt", 1, true) == nil,
+  "tail suggested a file where a line count is expected")
+check(joined("tail -n 2 "):find("file.txt", 1, true) ~= nil,
+  "tail did not complete its file argument")
+check(joined("grep pattern "):find("file.txt", 1, true) ~= nil,
+  "grep did not complete file arguments")
+check(joined("grep -i "):find("file.txt", 1, true) == nil,
+  "grep suggested files where a pattern is expected")
+check(joined("grep -i pattern "):find("file.txt", 1, true) ~= nil,
+  "grep did not complete files after an option and pattern")
+check(joined("basename "):find("file.txt", 1, true) ~= nil,
+  "basename path completion failed")
+check(joined("cut -d , -f 1 "):find("file.txt", 1, true) ~= nil,
+  "cut file argument completion failed")
+check(joined("cut -d , -f "):find("2", 1, true) ~= nil,
+  "cut field completion failed")
+check(joined("test -f "):find("file.txt", 1, true) ~= nil,
+  "test path completion failed")
+check(joined("which "):find("echo", 1, true) ~= nil,
+  "which command completion failed")
 check(joined("$HO"):find("ME", 1, true) ~= nil, "environment variable completion failed")
 check(joined("%SELF"):find("TEST_NAME%", 1, true) ~= nil, "percent variable completion failed")
 check(joined("${HO"):find("ME}", 1, true) ~= nil, "braced variable completion failed")
