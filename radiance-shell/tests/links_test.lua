@@ -30,6 +30,7 @@ local function normalize(path)
   return "/" .. table.concat(parts, "/")
 end
 local fs = {}
+local failDelete, failMove, failOpenPath, failWritePath
 function fs.combine(base, path)
   if tostring(path):sub(1, 1) == "/" then return normalize(path) end
   return normalize((base == "/" and "" or base) .. "/" .. tostring(path))
@@ -61,7 +62,6 @@ function fs.open(path, mode)
     close = function() end
   }
 end
-local failDelete, failMove, failOpenPath, failWritePath
 function fs.delete(path)
   path = normalize(path)
   if path == failDelete then error("delete denied") end
