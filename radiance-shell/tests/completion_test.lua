@@ -4,6 +4,7 @@ local files = {
   ["/bin"] = { "hello.lua", "utility" },
   ["/dir"] = { "nested" }
 }
+local extraFiles = {}
 local directories = { ["/"] = true, ["/bin"] = true, ["/dir"] = true, ["/dir/nested"] = true }
 local fs = {
   combine = function(base, path)
@@ -18,10 +19,9 @@ local fs = {
   exists = function(path) return files[path] ~= nil or directories[path] == true end,
   isDir = function(path) return directories[path] == true end,
   list = function(path)
-    local entries = files[path] or {}
-    if #entries > 0 then return entries end
     local result = {}
-    for name in pairs(entries) do result[#result + 1] = name end
+    for _, name in ipairs(files[path] or {}) do result[#result + 1] = name end
+    for name in pairs(extraFiles[path] or {}) do result[#result + 1] = name end
     return result
   end
 }
@@ -122,7 +122,8 @@ shellVariables = { FRESH_VARIABLE = "fresh" }
 check(joined("$FRESH"):find("_VARIABLE", 1, true) ~= nil, "completion did not observe updated variables")
 
 for index = 1, 600 do
-  files["/"]["item" .. string.format("%04d", index)] = true
+  extraFiles["/"] = extraFiles["/"] or {}
+  extraFiles["/"]["item" .. string.format("%04d", index)] = true
 end
 local bounded = completion("future_builtin item")
 check(#bounded == 256, "path completion result limit was not enforced")
