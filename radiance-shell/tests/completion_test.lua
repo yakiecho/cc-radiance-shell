@@ -58,6 +58,7 @@ check(joined("cp file "):find("dir/", 1, true) ~= nil, "file argument completion
 check(joined("cp -"):find("-r", 1, true) ~= nil, "cp option completion failed")
 check(joined("$HO"):find("ME", 1, true) ~= nil, "environment variable completion failed")
 check(joined("%SELF"):find("TEST_NAME%", 1, true) ~= nil, "percent variable completion failed")
+check(joined("${HO"):find("ME}", 1, true) ~= nil, "braced variable completion failed")
 check(joined("unknown "):find("native", 1, true) ~= nil, "native shell completion fallback failed")
 shellVariables = { FRESH_VARIABLE = "fresh" }
 check(joined("$FRESH"):find("_VARIABLE", 1, true) ~= nil, "completion did not observe updated variables")

@@ -70,7 +70,7 @@ local function new(options)
 
     local percentVariable = current:match("^%%[%w_]*$")
     local dollarVariable = current:match("^%$[%w_?@#]*$")
-    local braceVariable = current:match("^%\${[%w_]*$")
+    local braceVariable = current:match("^%${[%w_]*$")
     if percentVariable or dollarVariable or braceVariable then
       local prefix = percentVariable and "%" or (braceVariable and "${" or "$")
       local suffix = percentVariable and "%" or (braceVariable and "}" or "")
