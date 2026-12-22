@@ -276,44 +276,11 @@ local function command(name, description, handler)
 end
 
 local function usage(text) out(colors and colors.yellow or 1, "Usage: " .. text) end
-local function readLines(path)
-  local value = readFile(shell.resolve(path))
-  if value == nil then return nil end
-  local lines = {}
-  if value == "" then return lines end
-
-  for line in (value .. "\n"):gmatch("(.-)\n") do lines[#lines + 1] = line end
-  if #lines > 1 and lines[#lines] == "" then table.remove(lines) end
-  return lines
-end
-
-local function requirePath(args, usageText)
-  if not args[2] or args[2] == "" then usage(usageText); return nil end
-  return shell.resolve(args[2])
-end
-
-local function globMatch(value, pattern, ignoreCase)
-  value, pattern = tostring(value), tostring(pattern)
-  if ignoreCase then value, pattern = value:lower(), pattern:lower() end
-  local luaPattern = "^"
-  for i = 1, #pattern do
-    local ch = pattern:sub(i, i)
-    if ch == "*" then luaPattern = luaPattern .. ".*"
-    elseif ch == "?" then luaPattern = luaPattern .. "."
-    elseif ch:match("[%^%$%(%)%%%.%[%]%+%-]") then luaPattern = luaPattern .. "%" .. ch
-    else luaPattern = luaPattern .. ch end
-  end
-  return value:match(luaPattern .. "$") ~= nil
-end
-
-local function formatBytes(bytes, human)
-  if not human then return bytes .. " bytes" end
-  local memoryUnits = { "B", "KiB", "MiB", "GiB" }
-  local value, unit = bytes, 1
-  while value >= 1024 and unit < #memoryUnits do value, unit = value / 1024, unit + 1 end
-  if unit == 1 then return string.format("%d %s", value, memoryUnits[unit]) end
-  return string.format("%.2f %s", value, memoryUnits[unit])
-end
+local FileUtilsModule = dofile(APP_DIR .. "/core/file_utils.lua")
+local FileUtils = FileUtilsModule.new({ shell = shell, readFile = readFile })
+local readLines = FileUtils.readLines
+local globMatch = FileUtils.globMatch
+local formatBytes = FileUtils.formatBytes
 
 -- Usage and examples for built-in commands
 
