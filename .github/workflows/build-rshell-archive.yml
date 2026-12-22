@@ -44,8 +44,10 @@ jobs:
           luac5.2 -p radiance-shell/rshell.lua
           luac5.2 -p radiance-shell/archive/tinyarc.lua
           luac5.2 -p radiance-shell/core/file_io.lua
+          luac5.2 -p radiance-shell/core/output_capture.lua
           luac5.2 -p radiance-shell/tests/tinyarc_test.lua
           luac5.2 -p radiance-shell/tests/file_io_test.lua
+          luac5.2 -p radiance-shell/tests/output_capture_test.lua
           luac5.2 -p radiance-shell/core/parser.lua
           luac5.2 -p radiance-shell/core/links.lua
           luac5.2 -p radiance-shell/core/line_editor.lua
@@ -85,6 +87,7 @@ jobs:
           lua5.2 radiance-shell/tests/links_test.lua
           lua5.2 radiance-shell/tests/tinyarc_test.lua
           lua5.2 radiance-shell/tests/file_io_test.lua
+          lua5.2 radiance-shell/tests/output_capture_test.lua
 
       - name: Set up Python
         uses: actions/setup-python@v5

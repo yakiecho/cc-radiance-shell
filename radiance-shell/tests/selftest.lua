@@ -819,6 +819,16 @@ return function(options)
   end
 
   local function textTests()
+    addTest("captured output has a fixed memory limit", nil, function()
+      local ok, captureError, captured = api.capture(function()
+        for _ = 1, 1025 do write(string.rep("x", 1024)) end
+      end)
+      verify(not ok and contains(captureError, "1 MiB"),
+        "capture did not report the configured output limit")
+      verify(#captured == 1024 * 1024,
+        "capture retained more data than its configured limit")
+    end, false)
+
     addTest("head default and -n", "head", function()
       local _, output = invoke("head", "sample.txt")
       verify(contains(output, "alpha"), "head output missing")

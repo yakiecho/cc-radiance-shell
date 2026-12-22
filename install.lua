@@ -27,7 +27,7 @@ local RADIANCE_SHELL_RESTORE_POINT = true
 %s
 ]]
 
-local APP_FILES = { "init.lua", "rshell.lua", "archive/tinyarc.lua", "core/file_io.lua", "core/parser.lua", "core/links.lua", "core/line_editor.lua", "core/completion.lua", "core/storage.lua", "core/file_utils.lua", "core/arithmetic.lua", "core/path_commands.lua", "core/stream_commands.lua", "core/storage_commands.lua", "core/file_commands.lua", "tests/selftest.lua" }
+local APP_FILES = { "init.lua", "rshell.lua", "archive/tinyarc.lua", "core/file_io.lua", "core/output_capture.lua", "core/parser.lua", "core/links.lua", "core/line_editor.lua", "core/completion.lua", "core/storage.lua", "core/file_utils.lua", "core/arithmetic.lua", "core/path_commands.lua", "core/stream_commands.lua", "core/storage_commands.lua", "core/file_commands.lua", "tests/selftest.lua" }
 local LEGACY_FILES = { "install.lua" }
 
 shell.run("set shell.allow_disk-startup false")

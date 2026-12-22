@@ -65,8 +65,10 @@ local function appendCapturedOutput(value)
     return true
   end
   if outputCapture then
-    outputCapture[#outputCapture + 1] = value
-    return true
+    if outputCaptureSinkError then return false end
+    local ok, err = outputCapture:append(value)
+    if not ok then outputCaptureSinkError = err end
+    return ok
   end
   return false
 end
@@ -79,6 +81,8 @@ end
 
 local FileIO = dofile(APP_DIR .. "/core/file_io.lua").new(fs)
 local readFile, writeFile = FileIO.readText, FileIO.writeText
+local OutputCapture = dofile(APP_DIR .. "/core/output_capture.lua")
+local OUTPUT_CAPTURE_LIMIT = 1024 * 1024
 
 local function readBinaryFile(path, limit)
   local handle, openError = fs.open(path, "rb")
@@ -2913,7 +2917,7 @@ captureCommand = function(source)
   local oldDir = shell.dir()
   local oldSubshellDepth = subshellDepth
   local oldPreviousDirectory = previousDirectory
-  local buffer = {}
+  local buffer = OutputCapture.new(OUTPUT_CAPTURE_LIMIT)
 
   outputCapture = buffer
   outputCaptureSink = nil
@@ -2941,8 +2945,9 @@ captureCommand = function(source)
   exitRequested = oldExit
   pcall(shell.setPath, oldPath)
   pcall(shell.setDir, oldDir)
-  if not ok then buffer[#buffer + 1] = tostring(err) .. "\n" end
-  return table.concat(buffer)
+  if not ok then buffer:append(tostring(err) .. "\n") end
+  if outputCaptureSinkError then error(tostring(outputCaptureSinkError), 0) end
+  return buffer:getText()
 end
 
 local function runShellScript(source, args, scriptPath)
@@ -3962,18 +3967,19 @@ local function createSelfTestApi()
     local previousCapture = outputCapture
     local previousSink = outputCaptureSink
     local previousSinkError = outputCaptureSinkError
-    local buffer = {}
+    local buffer = OutputCapture.new(OUTPUT_CAPTURE_LIMIT)
 
     outputCapture = buffer
     outputCaptureSink = nil
     outputCaptureSinkError = nil
 
     local ok, result = pcall(callback)
+    local captureError = outputCaptureSinkError or buffer:getError()
 
     outputCapture = previousCapture
     outputCaptureSink = previousSink
     outputCaptureSinkError = previousSinkError
-    return ok, result, table.concat(buffer)
+    return ok and not captureError, captureError or result, buffer:getText()
   end
 
   api.snapshot = function()
