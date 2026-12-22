@@ -228,10 +228,49 @@ local function saveConfig()
   return writeFile(CONFIG_PATH, serialize(config))
 end
 
-local history = unserialize(readFile(HISTORY_PATH), {})
+local History = dofile(APP_DIR .. "/core/history.lua")
+local HISTORY_MAX_BYTES = 256 * 1024
+local HISTORY_FILE_LIMIT = 512 * 1024
+local HISTORY_LINE_LIMIT = 65536
+
+local function historyLimits()
+  local configured = math.floor(tonumber(config.historyLimit) or 100)
+  return math.max(0, math.min(configured, 1000))
+end
+
+local function loadHistory()
+  local existsOk, exists = pcall(fs.exists, HISTORY_PATH)
+  if not existsOk or not exists then return {} end
+
+  local sizeOk, size = pcall(fs.getSize, HISTORY_PATH)
+  if not sizeOk or type(size) ~= "number" or size > HISTORY_FILE_LIMIT then
+    return {}
+  end
+
+  local stored = unserialize(readFile(HISTORY_PATH), {})
+  return History.normalize(stored, {
+    maxEntries = historyLimits(),
+    maxLineLength = HISTORY_LINE_LIMIT,
+    maxBytes = HISTORY_MAX_BYTES
+  })
+end
+
+local history = loadHistory()
 local function saveHistory()
-  while #history > (tonumber(config.historyLimit) or 100) do table.remove(history, 1) end
-  writeFile(HISTORY_PATH, serialize(history))
+  local trimmed = History.normalize(history, {
+    maxEntries = historyLimits(),
+    maxLineLength = HISTORY_LINE_LIMIT,
+    maxBytes = HISTORY_MAX_BYTES
+  })
+
+  for index = #history, 1, -1 do history[index] = nil end
+  for index, value in ipairs(trimmed) do history[index] = value end
+
+  local saved, saveError = writeFile(HISTORY_PATH, serialize(history))
+  if not saved then
+    out(colors.yellow, "history: could not save history: " .. tostring(saveError))
+  end
+  return saved
 end
 
 local function getComputerName()
