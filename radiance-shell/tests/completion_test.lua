@@ -63,7 +63,7 @@ check(joined("rm -"):find("-r", 1, true) ~= nil
 check(joined("mv -"):find("-n", 1, true) ~= nil
   and joined("mv -"):find("-v", 1, true) ~= nil, "mv option completion failed")
 check(joined("tail "):find("-n", 1, true) ~= nil
-  and not joined("tail "):find("file.txt", 1, true), "tail option completion failed")
+  and joined("tail "):find("file.txt", 1, true) ~= nil, "tail option/path completion failed")
 check(joined("tail -n "):find("file.txt", 1, true) == nil,
   "tail suggested a file where a line count is expected")
 check(joined("tail -n 2 "):find("file.txt", 1, true) ~= nil,

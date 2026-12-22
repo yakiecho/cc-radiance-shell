@@ -162,7 +162,7 @@ local function new(options)
       end
     elseif commandName == "find" then
       if argIndex == 2 then addPaths(true) end
-      if argIndex == 2 or (current:sub(1, 1) == "-" and argIndex >= 3) then
+      if argIndex >= 2 then
         add("-name"); add("-iname"); add("-type"); add("-maxdepth")
       elseif tokens[argIndex - 1] == "-type" then
         add("f"); add("d")
