@@ -695,6 +695,15 @@ return function(options)
       verify(invoke("clip", "invalid-action") == 2, "clip accepted an unknown action")
     end)
 
+    addTest("clipboard refuses oversized content", nil, function()
+      local previousValue = api.getClipboard()
+      local ok, err = api.setClipboard(string.rep("x", api.clipboardLimit + 1))
+      verify(ok == false and contains(err, "clipboard exceeds"),
+        "clipboard accepted data larger than its configured limit")
+      verify(api.getClipboard() == previousValue,
+        "oversized clipboard update changed the in-memory clipboard")
+    end, false)
+
     addTest("clipboard is written to persistent history", nil, function()
       local previousValue = api.getClipboard()
       local previousFile = api.readFile(api.clipboardPath)

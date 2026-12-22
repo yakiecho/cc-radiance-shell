@@ -81,6 +81,8 @@ end
 
 local FileIO = dofile(APP_DIR .. "/core/file_io.lua").new(fs)
 local readFile, writeFile = FileIO.readText, FileIO.writeText
+local CONFIG_MAX_BYTES = 256 * 1024
+local CLIPBOARD_MAX_BYTES = 1024 * 1024
 local OutputCapture = dofile(APP_DIR .. "/core/output_capture.lua")
 local OUTPUT_CAPTURE_LIMIT = 1024 * 1024
 
@@ -99,8 +101,12 @@ local function readBinaryFile(path, limit)
 end
 
 local function setClipboard(value)
-  clipboard = tostring(value or "")
-  return writeFile(CLIPBOARD, clipboard)
+  value = tostring(value or "")
+  if #value > CLIPBOARD_MAX_BYTES then
+    return false, ("clipboard exceeds %d-byte limit"):format(CLIPBOARD_MAX_BYTES)
+  end
+  clipboard = value
+  return writeFile(CLIPBOARD, clipboard, CLIPBOARD_MAX_BYTES)
 end
 
 local function serialize(value)
@@ -114,7 +120,7 @@ local function unserialize(value, fallback)
   return fallback
 end
 
-clipboard = readFile(CLIPBOARD) or ""
+clipboard = readFile(CLIPBOARD, CLIPBOARD_MAX_BYTES) or ""
 
 ensure(APP_DIR); ensure(HISTORY_DIR)
 
@@ -150,7 +156,7 @@ local function isProtectedPath(path)
   return false
 end
 
-local storedConfig = readFile(CONFIG_PATH)
+local storedConfig, configReadError = readFile(CONFIG_PATH, CONFIG_MAX_BYTES)
 local config = unserialize(storedConfig, defaults)
 
 if type(config.env) == "table" and type(config.env.PATH) == "string" then
@@ -163,9 +169,11 @@ if config.aliasDefaultsVersion ~= 1 then
   if config.aliases.man == nil then config.aliases.man = "help" end
   if config.aliases.nano == nil then config.aliases.nano = "edit" end
   config.aliasDefaultsVersion = 1
-  writeFile(CONFIG_PATH, serialize(config))
+  if not configReadError then writeFile(CONFIG_PATH, serialize(config), CONFIG_MAX_BYTES) end
 end
-if not storedConfig then writeFile(CONFIG_PATH, serialize(config)) end
+if not storedConfig and not configReadError then
+  writeFile(CONFIG_PATH, serialize(config), CONFIG_MAX_BYTES)
+end
 
 local hasColors = term.isColor and term.isColor()
 local function paint(color)
@@ -225,7 +233,7 @@ end
 
 local function saveConfig()
   if subshellDepth > 0 then return true end
-  return writeFile(CONFIG_PATH, serialize(config))
+  return writeFile(CONFIG_PATH, serialize(config), CONFIG_MAX_BYTES)
 end
 
 local History = dofile(APP_DIR .. "/core/history.lua")
@@ -3981,12 +3989,13 @@ local function createSelfTestApi()
     commands = commands,
     normalizeExitStatus = normalizeExitStatus,
     clipboardPath = CLIPBOARD,
+    clipboardLimit = CLIPBOARD_MAX_BYTES,
     diskSides = diskSides,
     readFile = readFile,
     writeFile = writeFile,
     getClipboard = function() return clipboard end,
     setClipboard = setClipboard,
-    persistClipboard = function(value) return writeFile(CLIPBOARD, tostring(value or "")) end,
+    persistClipboard = function(value) return writeFile(CLIPBOARD, tostring(value or ""), CLIPBOARD_MAX_BYTES) end,
     getShellVariable = getShellVariable,
     complete = function(value) return complete(value) end
   }
@@ -4073,7 +4082,7 @@ local function createSelfTestApi()
     elseif fs.exists(CLIPBOARD) then
       fs.delete(CLIPBOARD)
     end
-    writeFile(CONFIG_PATH, serialize(config))
+    writeFile(CONFIG_PATH, serialize(config), CONFIG_MAX_BYTES)
     saveLinks()
   end
 
