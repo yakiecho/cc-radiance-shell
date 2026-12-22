@@ -28,7 +28,7 @@ local function new(limit)
   end
 
   return {
-    append = append,
+    append = function(_, value) return append(value) end,
     getText = function() return table.concat(chunks) end,
     getSize = function() return size end,
     getError = function() return errorMessage end
