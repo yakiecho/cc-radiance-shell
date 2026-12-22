@@ -100,4 +100,19 @@ local oldMove=fs.move; fs.move=function() end
 assert(run("mv","moved.txt","no-move.txt")==1)
 fs.move=oldMove
 assert(fs.exists("/sandbox/moved.txt") and not fs.exists("/sandbox/no-move.txt"))
+
+nodes["/sandbox/existing.txt"]={data="keep"}
+assert(run("ln","existing.txt","existing-link.txt")==0)
+local nativeMove=fs.move; local moveCalls=0
+fs.move=function(source,destination)
+  moveCalls=moveCalls+1
+  if moveCalls==2 then error("injected source move failure") end
+  return nativeMove(source,destination)
+end
+assert(run("mv","moved.txt","existing.txt")==1)
+fs.move=nativeMove
+assert(fs.exists("/sandbox/moved.txt"), "failed move removed its source")
+assert(nodes["/sandbox/existing.txt"].data=="keep", "failed move did not restore destination")
+assert(links["/sandbox/existing-link.txt"]=="/sandbox/existing.txt",
+  "failed move left a symbolic link pointing at its temporary backup")
 print("File command tests passed.")

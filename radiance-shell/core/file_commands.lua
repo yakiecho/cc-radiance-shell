@@ -416,7 +416,6 @@ local function mv(args)
           end
 
           if canMove then
-            local linkSnapshot = snapshotLinks()
             local moveOk, moveError = pcall(fs.move, sourcePath, target)
             local moveCompleted = fs.exists(target) and not fs.exists(sourcePath)
             if not moveCompleted then
