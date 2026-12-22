@@ -14,6 +14,7 @@ on:
       - "install.lua"
       - "radiance-shell/tests/**"
       - "tools/build_rshell_archive.py"
+      - "tools/test_*.py"
       - ".github/workflows/build-rshell-archive.yml"
 
 permissions:

@@ -157,6 +157,11 @@ links -u -n index.html
 - `file` identifies common binary signatures, directory types, and text files.
 - `hexdump` displays byte offsets, their hexadecimal values, and the corresponding ASCII characters.
 - `links` extracts HTTP and HTTPS URLs from text files and HTML.
+- `basename` and `dirname` print path components.
+- `tree` lists directory contents recursively, with a depth limit to avoid runaway traversal.
+- `du` reports file and directory sizes. Use `-h` for human-readable units, `-a` for individual files, or `-s` for a summary.
+- `head -n 5 file` reads the first five lines. `tail -n 5 file` reads the last five lines while retaining only the requested number of lines in memory.
+- `mkdir -p a/b` creates parent directories; `mkdir -v a b` reports created directories. `rmdir a b` removes multiple empty directories.
 
 ## Lua REPL
 
