@@ -28,8 +28,6 @@ local RADIANCE_SHELL_RESTORE_POINT = true
 ]]
 
 local APP_FILES = { "init.lua", "rshell.lua", "archive/tinyarc.lua", "core/file_io.lua", "core/output_capture.lua", "core/history.lua", "core/executor.lua", "core/expansion.lua", "core/parser.lua", "core/links.lua", "core/line_editor.lua", "core/completion.lua", "core/storage.lua", "core/file_utils.lua", "core/arithmetic.lua", "core/path_commands.lua", "core/stream_commands.lua", "core/storage_commands.lua", "core/file_commands.lua" }
-local LEGACY_FILES = { "install.lua" }
-local LEGACY_DIRECTORIES = { "tests" }
 
 shell.run("set shell.allow_disk-startup false")
 
@@ -171,10 +169,7 @@ local function installFiles()
   local alreadyInstalled = currentStartup
     and currentStartup:find(STARTUP_MARKER, 1, true) ~= nil
   local hadStartupState = fs.exists(STARTUP_STATE)
-  local fileNames = {}
-
-  for _, name in ipairs(APP_FILES) do fileNames[#fileNames + 1] = name end
-  for _, name in ipairs(LEGACY_FILES) do fileNames[#fileNames + 1] = name end
+  local fileNames = APP_FILES
 
   local previousDir = fs.combine(STAGE, "previous")
   ensure(previousDir)
@@ -234,10 +229,6 @@ local function installFiles()
       end
     end
 
-    for _, name in ipairs(LEGACY_FILES) do
-      local target = fs.combine(APP_DIR, name)
-      if fs.exists(target) then fs.delete(target) end
-    end
 
     if not alreadyInstalled then
       startupWriteAttempted = true
@@ -316,15 +307,6 @@ local function install(archive, unpacker)
     prepareStage(archive, unpacker)
     installFiles()
 
-    for _, name in ipairs(LEGACY_DIRECTORIES) do
-      local target = fs.combine(APP_DIR, name)
-      if fs.exists(target) then
-        local removed, removeError = pcall(fs.delete, target)
-        if not removed then
-          printError("Could not remove legacy debug directory " .. target .. ": " .. tostring(removeError))
-        end
-      end
-    end
   end)
 
   local keepRecoveryFiles = not ok
@@ -366,14 +348,6 @@ local function uninstall()
   end
 
   for _, name in ipairs(APP_FILES) do
-    local target = fs.combine(APP_DIR, name)
-    if fs.exists(target) then fs.delete(target) end
-  end
-  for _, name in ipairs(LEGACY_FILES) do
-    local target = fs.combine(APP_DIR, name)
-    if fs.exists(target) then fs.delete(target) end
-  end
-  for _, name in ipairs(LEGACY_DIRECTORIES) do
     local target = fs.combine(APP_DIR, name)
     if fs.exists(target) then fs.delete(target) end
   end
