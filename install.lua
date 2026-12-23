@@ -27,8 +27,9 @@ local RADIANCE_SHELL_RESTORE_POINT = true
 %s
 ]]
 
-local APP_FILES = { "init.lua", "rshell.lua", "archive/tinyarc.lua", "core/file_io.lua", "core/output_capture.lua", "core/history.lua", "core/executor.lua", "core/expansion.lua", "core/parser.lua", "core/links.lua", "core/line_editor.lua", "core/completion.lua", "core/storage.lua", "core/file_utils.lua", "core/arithmetic.lua", "core/path_commands.lua", "core/stream_commands.lua", "core/storage_commands.lua", "core/file_commands.lua", "tests/selftest.lua" }
+local APP_FILES = { "init.lua", "rshell.lua", "archive/tinyarc.lua", "core/file_io.lua", "core/output_capture.lua", "core/history.lua", "core/executor.lua", "core/expansion.lua", "core/parser.lua", "core/links.lua", "core/line_editor.lua", "core/completion.lua", "core/storage.lua", "core/file_utils.lua", "core/arithmetic.lua", "core/path_commands.lua", "core/stream_commands.lua", "core/storage_commands.lua", "core/file_commands.lua" }
 local LEGACY_FILES = { "install.lua" }
+local LEGACY_DIRECTORIES = { "tests" }
 
 shell.run("set shell.allow_disk-startup false")
 
@@ -314,6 +315,16 @@ local function install(archive, unpacker)
   local ok, err = pcall(function()
     prepareStage(archive, unpacker)
     installFiles()
+
+    for _, name in ipairs(LEGACY_DIRECTORIES) do
+      local target = fs.combine(APP_DIR, name)
+      if fs.exists(target) then
+        local removed, removeError = pcall(fs.delete, target)
+        if not removed then
+          printError("Could not remove legacy debug directory " .. target .. ": " .. tostring(removeError))
+        end
+      end
+    end
   end)
 
   local keepRecoveryFiles = not ok
@@ -359,6 +370,10 @@ local function uninstall()
     if fs.exists(target) then fs.delete(target) end
   end
   for _, name in ipairs(LEGACY_FILES) do
+    local target = fs.combine(APP_DIR, name)
+    if fs.exists(target) then fs.delete(target) end
+  end
+  for _, name in ipairs(LEGACY_DIRECTORIES) do
     local target = fs.combine(APP_DIR, name)
     if fs.exists(target) then fs.delete(target) end
   end

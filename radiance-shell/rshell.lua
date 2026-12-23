@@ -422,10 +422,6 @@ local commandHelp = {
     usage = "fg [tab-id]",
     examples = { "fg", "fg 3" }
   },
-  selftest = {
-    usage = "selftest",
-    examples = { "selftest" }
-  },
 }
 
 command("help", "Show the command help", function(args)
@@ -467,7 +463,7 @@ command("help", "Show the command help", function(args)
     { "Text processing", { "cat", "less", "paste", "links", "head", "tail", "grep", "wc", "sort", "uniq", "cut", "diff", "comm", "bc", "echo", "printf" } },
     { "Shell and configuration", { "help", "history", "alias", "unalias", "export", "unset", "env", "clip", "which", "config", "bg", "fg" } },
     { "System", { "whoami", "version", "sysinfo", "label", "uptime", "date", "sleep", "dk", "ps", "kill", "test", "[", "true", "false" } },
-    { "Development", { "edit", "lua", "seq", "ta", "selftest", "cls"} }
+    { "Development", { "edit", "lua", "seq", "ta", "cls"} }
   }
 
   for _, group in ipairs(groups) do
@@ -3687,165 +3683,6 @@ end
 local function readCommandLine(promptText, commandHistory, completion)
   return readLineTerminal(nil, commandHistory, completion, nil, "shell", promptText)
 end
-
-local function copyState(value, seen)
-  if type(value) ~= "table" then return value end
-  seen = seen or {}
-  if seen[value] then return seen[value] end
-  local result = {}
-  seen[value] = result
-  for key, item in pairs(value) do
-    result[copyState(key, seen)] = copyState(item, seen)
-  end
-  return result
-end
-
-local function createSelfTestApi()
-  local api = {
-    APP_DIR = APP_DIR,
-    VERSION = VERSION,
-    fs = fs,
-    shell = shell,
-    os = os,
-    disk = disk,
-    commands = commands,
-    normalizeExitStatus = normalizeExitStatus,
-    clipboardPath = CLIPBOARD,
-    clipboardLimit = CLIPBOARD_MAX_BYTES,
-    diskSides = diskSides,
-    readFile = readFile,
-    writeFile = writeFile,
-    getClipboard = function() return clipboard end,
-    setClipboard = setClipboard,
-    persistClipboard = function(value) return writeFile(CLIPBOARD, tostring(value or ""), CLIPBOARD_MAX_BYTES) end,
-    getShellVariable = getShellVariable,
-    complete = function(value) return complete(value) end
-  }
-
-  api.invoke = function(name, ...)
-    local words = { name }
-    for index = 1, select("#", ...) do
-      words[#words + 1] = select(index, ...)
-    end
-    local status = executeSimpleRaw({ words = words })
-    return tonumber(status) or 0
-  end
-
-  api.runLine = function(line)
-    return runLine(line)
-  end
-
-  api.capture = function(callback)
-    if type(callback) ~= "function" then error("capture expects a function", 2) end
-    local previousCapture = outputCapture
-    local previousSink = outputCaptureSink
-    local previousSinkError = outputCaptureSinkError
-    local buffer = OutputCapture.new(OUTPUT_CAPTURE_LIMIT)
-
-    outputCapture = buffer
-    outputCaptureSink = nil
-    outputCaptureSinkError = nil
-
-    local ok, result = pcall(callback)
-    local captureError = outputCaptureSinkError or buffer:getError()
-
-    outputCapture = previousCapture
-    outputCaptureSink = previousSink
-    outputCaptureSinkError = previousSinkError
-    return ok and not captureError, captureError or result, buffer:getText()
-  end
-
-  api.snapshot = function()
-    return {
-      config = copyState(config),
-      shellVariables = copyState(shellVariables),
-      shellFunctions = copyState(shellFunctions),
-      shellArguments = copyState(shellArguments),
-      commandEnv = copyState(commandEnv),
-      history = copyState(history),
-      links = copyState(links),
-      shellPath = shell.path(),
-      shellDir = shell.dir(),
-      previousDirectory = previousDirectory,
-      lastStatus = lastStatus,
-      exitRequested = exitRequested,
-      pendingScript = pendingScript,
-      subshellDepth = subshellDepth,
-      clipboard = clipboard,
-      killBuffer = killBuffer,
-      clipboardFileExists = fs.exists(CLIPBOARD),
-      clipboardFile = readFile(CLIPBOARD)
-    }
-  end
-
-  api.restore = function(snapshot)
-    if type(snapshot) ~= "table" then error("restore expects a snapshot", 2) end
-    config = copyState(snapshot.config or defaults)
-    shellVariables = copyState(snapshot.shellVariables or {})
-    shellFunctions = copyState(snapshot.shellFunctions or {})
-    shellArguments = copyState(snapshot.shellArguments or { [0] = "rshell" })
-    commandEnv = copyState(snapshot.commandEnv or {})
-    history = copyState(snapshot.history or {})
-    for key in pairs(links) do links[key] = nil end
-    for key, value in pairs(snapshot.links or {}) do links[key] = value end
-    previousDirectory = snapshot.previousDirectory or "/"
-    lastStatus = snapshot.lastStatus or 0
-    exitRequested = snapshot.exitRequested == true
-    pendingScript = snapshot.pendingScript or ""
-    subshellDepth = snapshot.subshellDepth or 0
-    clipboard = snapshot.clipboard or ""
-    killBuffer = snapshot.killBuffer or ""
-
-    pcall(shell.setPath, snapshot.shellPath or DEFAULT_PATH)
-    pcall(shell.setDir, snapshot.shellDir or "/")
-
-    if snapshot.clipboardFileExists then
-      writeFile(CLIPBOARD, snapshot.clipboardFile or "")
-    elseif fs.exists(CLIPBOARD) then
-      fs.delete(CLIPBOARD)
-    end
-    writeFile(CONFIG_PATH, serialize(config), CONFIG_MAX_BYTES)
-    saveLinks()
-  end
-
-  return api
-end
-
-command("selftest", "Run the built-in Radiance Shell test suite", function(args)
-  if args[2] ~= nil then usage("selftest"); return 2 end
-
-  local testPath = APP_DIR .. "/tests/selftest.lua"
-  local api = createSelfTestApi()
-  local testEnvironment = setmetatable({
-    RADIANCE_SELFTEST_API = api
-  }, { __index = _ENV })
-
-  local chunk, loadError = loadfile(testPath, "t", testEnvironment)
-  if not chunk then
-    out(colors.red, "selftest: cannot load test suite: " .. tostring(loadError))
-    return 1
-  end
-
-  local loaded, runner = pcall(chunk)
-  if not loaded or type(runner) ~= "function" then
-    out(colors.red, "selftest: invalid test suite: " .. tostring(runner))
-    return 1
-  end
-
-  local ok, result = pcall(runner)
-  if not ok then
-    out(colors.red, "selftest: test runner failed: " .. tostring(result))
-    return 1
-  end
-  if type(result) ~= "table" or type(result.lines) ~= "table" then
-    out(colors.red, "selftest: test suite returned an invalid result")
-    return 1
-  end
-
-  for _, line in ipairs(result.lines) do print(line) end
-  print(result.summary or "Radiance Shell self-test finished.")
-  return (tonumber(result.failed) or 0) > 0 and 1 or 0
-end)
 
 if multishell and multishell.setTitle and multishell.getCurrent then
   multishell.setTitle(multishell.getCurrent(), "Radiance Shell")

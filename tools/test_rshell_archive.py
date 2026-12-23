@@ -43,6 +43,13 @@ class TinyArcTests(unittest.TestCase):
             encoded_name = b'[' + ARCHIVE.lua_quote(name.encode("utf-8")) + b']='
             self.assertIn(encoded_name, packed_tree)
 
+    def test_debug_test_suite_is_not_shipped(self):
+        self.assertNotIn("tests/selftest.lua", ARCHIVE.SOURCE_FILES)
+        self.assertFalse(any(name.startswith("tests/") for name in ARCHIVE.SOURCE_FILES))
+
+        packed_tree = ARCHIVE.serialize_runtime_tree()
+        self.assertNotIn(b"tests/selftest.lua", packed_tree)
+
     def test_installation_lists_include_runtime_modules(self):
         root = MODULE_PATH.parent.parent
         installer = (root / "install.lua").read_text(encoding="utf-8")

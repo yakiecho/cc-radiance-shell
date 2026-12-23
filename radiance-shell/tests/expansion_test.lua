@@ -3,6 +3,9 @@ local variables = {
   NAME = "radiance",
   USER = "root",
   ["?"] = "7",
+  ["#"] = "1",
+  ["@"] = "first",
+  ["*"] = "first",
   ["1"] = "first"
 }
 local captured = {}
@@ -34,7 +37,11 @@ check(expand("$NAME") == "radiance", "unquoted variable did not expand")
 check(expand("hello\\ world") == "hello world", "escaped whitespace changed expansion")
 check(expand("%USER%") == "root", "percent variable did not expand")
 check(expand("%?") == "7", "special variable did not expand")
-check(expand("$1") == "first", "positional variable did not expand")
+check(expand("%#") == "1", "argument-count variable did not expand")
+check(expand("%@") == "first", "argument-list variable did not expand")
+check(expand("%*") == "first", "joined-argument variable did not expand")
+check(expand("%1") == "first", "percent positional variable did not expand")
+check(expand("$1") == "first", "dollar positional variable did not expand")
 check(expand("$((1 + 2))") == "3", "arithmetic expansion failed")
 check(expand("$((" .. "1 + (2 * 3)" .. "))") == "7",
   "arithmetic expansion with nested parentheses failed")

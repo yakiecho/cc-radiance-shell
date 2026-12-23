@@ -60,7 +60,7 @@ local function new(options)
         local close = raw:find("%", i + 1, true)
         if close then
           local name = raw:sub(i + 1, close - 1)
-          if name:match("^[%w_?@#]+$") then
+          if name:match("^[%w_?@#*]+$") then
             append(getShellVariable(name))
             i = close + 1
           else
@@ -68,8 +68,15 @@ local function new(options)
             i = i + 1
           end
         else
-          append(ch)
-          i = i + 1
+          local name = raw:sub(i + 1, i + 1)
+          if name == "?" or name == "#" or name == "@" or name == "*"
+            or name:match("^%d$") then
+            append(getShellVariable(name))
+            i = i + 2
+          else
+            append(ch)
+            i = i + 1
+          end
         end
       elseif quote ~= "'" and ch == "$" then
         local rest = raw:sub(i + 1)

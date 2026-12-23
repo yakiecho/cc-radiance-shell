@@ -22,7 +22,7 @@ The shell starts automatically on startup. Press **Ctrl+R** to open another shel
 rshell
 ```
 
-Use `help` to view the list of commands, and `help <command>` to get help for a specific command. Run `selftest` to execute the built-in checks.
+Use `help` to view the list of commands, and `help <command>` to get help for a specific command.
 
 ## Keyboard shortcuts
 
