@@ -57,22 +57,24 @@ local function new(options)
         append(captureCommand(raw:sub(i + 2, j - 2)):gsub("\n+$", ""))
         i = j
       elseif quote ~= "'" and ch == "%" then
-        local close = raw:find("%", i + 1, true)
-        if close then
-          local name = raw:sub(i + 1, close - 1)
-          if name:match("^[%w_?@#*]+$") then
-            append(getShellVariable(name))
-            i = close + 1
-          else
-            append(ch)
-            i = i + 1
-          end
+        local name = raw:sub(i + 1, i + 1)
+        local special = name == "?" or name == "#" or name == "@" or name == "*"
+          or name:match("^%d$") ~= nil
+
+        if special then
+          append(getShellVariable(name))
+          i = i + (raw:sub(i + 2, i + 2) == "%" and 3 or 2)
         else
-          local name = raw:sub(i + 1, i + 1)
-          if name == "?" or name == "#" or name == "@" or name == "*"
-            or name:match("^%d$") then
-            append(getShellVariable(name))
-            i = i + 2
+          local close = raw:find("%", i + 1, true)
+          if close then
+            local variable = raw:sub(i + 1, close - 1)
+            if variable:match("^[%w_?@#*]+$") then
+              append(getShellVariable(variable))
+              i = close + 1
+            else
+              append(ch)
+              i = i + 1
+            end
           else
             append(ch)
             i = i + 1
