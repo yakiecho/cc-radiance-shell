@@ -1,0 +1,54 @@
+# Radiance Shell
+
+> Interactive UNIX-like shell for CC:Tweaked and CraftOS. This is a shell application, not an operating system.
+
+## Project links
+
+- Website: https://rshell.madefor.cc/
+- Source repository: https://github.com/yakiecho/cc-radiance-shell
+- Documentation: https://github.com/yakiecho/cc-radiance-shell/wiki
+- Issues: https://github.com/yakiecho/cc-radiance-shell/issues
+- English README: https://github.com/yakiecho/cc-radiance-shell/blob/main/README.md
+- Russian README: https://github.com/yakiecho/cc-radiance-shell/blob/main/README-RU.md
+- Full LLM reference: https://rshell.madefor.cc/llms-full.txt
+
+## Technical summary
+
+- Name: Radiance Shell
+- Language: Lua
+- Runtime/platform: CraftOS / CC:Tweaked
+- Main implementation: radiance-shell/rshell.lua
+- Installer: install.lua
+- Type: interactive command-line shell for Minecraft CC:Tweaked computers
+- Project is open source; consult the repository for license terms.
+
+## Description
+
+Radiance Shell brings a UNIX-like command-line experience to CC:Tweaked. Features include shell scripting, command history, completion suggestions, an advanced input editor, Lua REPL, terminal scrollback, clipboard support, file and text utilities, and TinyArc archives.
+
+## Installation
+
+In CC:Tweaked, download the installer with either command:
+
+    wget https://raw.githubusercontent.com/yakiecho/cc-radiance-shell/refs/heads/main/install.lua install.lua
+
+or:
+
+    pastebin get 3UsvSF7Z install.lua
+
+After installation, the shell starts automatically. Press Ctrl+R or run rshell to start another instance. Use help and help <command> for command help.
+
+## Capabilities
+
+- Shell command lists: ;, &&, ||
+- Variables: NAME=value, export, %NAME%, $NAME, and ${NAME}
+- Arithmetic expansion and command substitution
+- if/elif/else, for and while loops, break and continue
+- Shell functions, positional parameters, exit status and output redirection
+- Command history, completion suggestions and keyboard shortcuts
+- Lua REPL with multiline input and syntax highlighting
+- Clipboard commands and terminal scrollback
+- Utilities: find, grep, head, tail, wc, sort, uniq, cut, diff, du, stat, less, paste, mktemp, file, hexdump and links
+- TinyArc archive commands: ta pack and ta unpack
+
+See the README and wiki for exact behavior and documentation.
