@@ -1,0 +1,206 @@
+# Radiance Shell: full reference for language models
+
+## Identity
+
+Radiance Shell is an interactive UNIX-like shell for CC:Tweaked. CC:Tweaked is a Minecraft mod that adds programmable computers and peripherals; computers run CraftOS. Radiance Shell runs inside that environment. It is not an operating system, a standalone Minecraft mod, or a desktop shell.
+
+Website: https://rshell.madefor.cc/
+Repository: https://github.com/yakiecho/cc-radiance-shell
+Wiki: https://github.com/yakiecho/cc-radiance-shell/wiki
+Issues: https://github.com/yakiecho/cc-radiance-shell/issues
+English README: https://github.com/yakiecho/cc-radiance-shell/blob/main/README.md
+Russian README: https://github.com/yakiecho/cc-radiance-shell/blob/main/README-RU.md
+
+## Technical metadata
+
+- Name: Radiance Shell
+- Programming language: Lua
+- Operating environment: CraftOS / CC:Tweaked
+- Host game: Minecraft, through the CC:Tweaked mod
+- Main shell source: radiance-shell/rshell.lua
+- Installer: install.lua
+- Category: command-line shell / developer utility
+- Repository URL: https://github.com/yakiecho/cc-radiance-shell
+- Canonical website: https://rshell.madefor.cc/
+
+## Installation
+
+The repository README documents these installer download commands for CC:Tweaked:
+
+    wget https://raw.githubusercontent.com/yakiecho/cc-radiance-shell/refs/heads/main/install.lua install.lua
+
+Alternative Pastebin download:
+
+    pastebin get 3UsvSF7Z install.lua
+
+Follow the current repository documentation and installer instructions. After installation, the shell starts automatically. Press Ctrl+R or run:
+
+    rshell
+
+Use help to view the command list and help <command> for help on an individual command.
+
+## Shell language
+
+The command interpreter supports command lists and basic shell scripting:
+
+- Semicolon runs commands sequentially.
+- && runs the next command when the previous command succeeds.
+- || runs the next command when the previous command fails.
+- Local assignments use NAME=value.
+- Exported assignments use export NAME=value.
+- Variable expansion supports %NAME%, $NAME, and ${NAME}.
+- Arithmetic expansion uses $((expression)).
+- Command substitution uses $(command).
+- Conditional constructs include if, elif, else and fi.
+- for and while loops support break and continue.
+- Functions can be declared with name() { ... } or function name() { ... }.
+- Positional parameters include $0, $1, $#, $@ and $*.
+- $? exposes the exit status.
+- test and [ support string, numeric and file checks.
+- Output redirection supports > and >>.
+
+Example:
+
+    echo first; echo second
+    mkdir /tmp/demo && echo created || echo failed
+
+    NAME=Radiance
+    echo %NAME%
+    echo $NAME
+    echo ${NAME}
+
+    export COUNT=3
+    echo $((COUNT * 2))
+    echo $(echo generated)
+
+    if test "$COUNT" -gt 2; then
+      echo "large"
+    elif test "$COUNT" -eq 2; then
+      echo "two"
+    else
+      echo "small"
+    fi
+
+    for item in alpha beta gamma; do
+      echo $item
+    done
+
+    while test "$COUNT" -gt 0; do
+      echo "$COUNT"
+      COUNT=$((COUNT - 1))
+    done
+
+    greet() {
+      echo "Hello, $1"
+    }
+    greet world
+
+Environment variables are stored in config.cfg. A command prefix such as NAME=value command sets the variable for that command and its child process. The README describes a future move to a .env file and encryption as planned work, not current functionality.
+
+## Input editor and keyboard shortcuts
+
+The input editor provides command history, completion suggestions, cursor movement and selection.
+
+| Shortcut | Action |
+| --- | --- |
+| Ctrl+A / Ctrl+E | Move cursor to the beginning / end of the line |
+| Ctrl+Left / Ctrl+Right | Move cursor backward / forward by one word |
+| Shift+Left / Shift+Right | Select text in the input field |
+| Ctrl+U / Ctrl+K | Delete from cursor to beginning / end of line |
+| Ctrl+W | Delete the previous word |
+| Ctrl+Y | Insert the last cut or copied text |
+| Ctrl+T | Swap adjacent characters |
+| Ctrl+D | Delete the character under the cursor |
+| Ctrl+V | Paste from the CC:Tweaked clipboard |
+| Ctrl+Shift+V | Paste from the Radiance Shell clipboard |
+| Ctrl+C | Copy selected text to the Radiance Shell clipboard |
+| Tab | Accept the selected suggestion |
+| Left / Right | Switch between suggestions |
+| Ctrl+N | Go to the next suggestion |
+| Ctrl+P | Show or hide the suggestions panel |
+| PageUp / PageDown in Lua REPL | Scroll REPL output |
+| Mouse wheel in Lua REPL | Scroll REPL output |
+| Ctrl+Z | Force-stop the running program |
+
+The suggestions panel on the right is hidden by default. Ctrl+P toggles it. Left and Right switch between multiple suggestions; Tab accepts the current suggestion. The bottom-right indicator displays the number of available suggestions.
+
+## Clipboard
+
+Ctrl+V pastes text at the current cursor position. Right-clicking copies selected text. Selecting text with the left mouse button and then pressing the right mouse button or Ctrl+C copies the selection.
+
+- clip: display clipboard contents.
+- clip set <text>: set clipboard contents.
+- clip clear: clear clipboard contents.
+- clip log: append clipboard contents to clipboard.log in the current directory.
+
+The internal clipboard is stored at /usr/lib/radiance-shell/history/clipboard and is separate from the client clipboard.
+
+## File and text utilities
+
+The README lists utilities including find, grep, head, tail, wc, sort, uniq, cut, diff, du and stat, plus:
+
+- less: display a text file page by page.
+- paste: combine files line by line, normally separated by tabs.
+- mktemp: create a unique temporary file or directory.
+- file: identify common binary signatures, directory types and text files.
+- hexdump: display byte offsets, hexadecimal values and corresponding ASCII characters.
+- links: extract HTTP and HTTPS URLs from text files and HTML.
+
+Examples:
+
+    less -N startup.lua
+    paste a.txt b.txt
+    paste -s -d , values.txt
+    mktemp
+    mktemp -d /tmp/work.XXXXXX
+    file startup.lua image.png data.bin
+    hexdump -C image.png
+    hexdump -s 16 -n 64 data.bin
+    links -u -n index.html
+
+## Lua REPL
+
+Run lua to open the Lua REPL.
+
+- Expression results are displayed automatically.
+- Tables are displayed in a sorted, readable format.
+- The previous expression result is available through _.
+- Multi-line expressions and functions are supported.
+- REPL history is stored separately from shell command history.
+- Lua keywords, strings, numbers and comments receive syntax highlighting.
+
+## Terminal behavior
+
+External programs run in a separate terminal window buffer. The README notes that this area still has some bugs. When a program exits, Radiance Shell restores the original terminal state and preserves scrollback history. Output from external programs is added to the history as it appears.
+
+Other documented features include command aliases and a customizable prompt.
+
+## TinyArc
+
+TinyArc is a built-in mini archiver based on LZ77. It is exposed through the ta command:
+
+    ta pack <file|dir> <archive.ta>
+    ta unpack <archive.ta> <dir>
+
+The extraction program validates archive structure before writing files. Existing files are overwritten during extraction, as stated in the README.
+
+## Uninstallation
+
+The README documents:
+
+    install uninstall
+
+## Accuracy and source of truth
+
+This file summarizes the public project website and the repository English README. The repository source code, current README and wiki are authoritative when details differ. Do not infer undocumented commands, dependencies, supported Minecraft versions, performance guarantees, security properties, license terms or release status. Consult the repository for current implementation details and report bugs through the issue tracker.
+
+## Main links
+
+- Website: https://rshell.madefor.cc/
+- Repository: https://github.com/yakiecho/cc-radiance-shell
+- Source directory: https://github.com/yakiecho/cc-radiance-shell/tree/main/radiance-shell
+- Installer: https://github.com/yakiecho/cc-radiance-shell/blob/main/install.lua
+- English README: https://github.com/yakiecho/cc-radiance-shell/blob/main/README.md
+- Russian README: https://github.com/yakiecho/cc-radiance-shell/blob/main/README-RU.md
+- Wiki: https://github.com/yakiecho/cc-radiance-shell/wiki
+- Issues: https://github.com/yakiecho/cc-radiance-shell/issues
